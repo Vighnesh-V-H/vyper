@@ -661,6 +661,59 @@ function parseRecords<TEvent>(
   return { records, validBytes: data.length, needsNewline: true };
 }
 
+export interface ReadFileEventLogOptions<TEvent> {
+  /** Directory holding one JSONL file per stream. */
+  readonly directory: string;
+  readonly streamId: EventLogStreamId;
+  /** Decodes untrusted event payloads. */
+  readonly codec: EventLogCodec<TEvent>;
+  /** Envelope version accepted. Defaults to the codec version. */
+  readonly version?: number;
+}
+
+/**
+ * Read a stream's durable prefix without taking the writer lock and without
+ * creating the file. This is intended for read-only discovery (listing or
+ * resolving saved sessions); a missing stream returns `undefined`.
+ *
+ * An interrupted tail is ignored exactly as it is during `open()`, so callers
+ * only ever observe complete, contiguous records.
+ */
+export async function readFileEventLog<TEvent>(
+  options: ReadFileEventLogOptions<TEvent>,
+): Promise<readonly EventLogRecord<TEvent>[] | undefined> {
+  if (
+    typeof options.directory !== "string" ||
+    options.directory.length === 0
+  ) {
+    throw new EventLogError(
+      ERROR_MESSAGES.eventLog.invalidRecord(
+        "directory must be a non-empty string",
+      ),
+    );
+  }
+  if (options.streamId.length === 0) {
+    invalid("stream id must be non-empty");
+  }
+  const version = options.version ?? options.codec.version;
+  if (!Number.isInteger(version) || version <= 0) {
+    throw new EventLogError(
+      ERROR_MESSAGES.eventLog.invalidRecord(
+        "version must be a positive integer",
+      ),
+    );
+  }
+
+  let data: Buffer;
+  try {
+    data = await readFile(join(options.directory, fileNameFor(options.streamId)));
+  } catch (error) {
+    if (isMissingFile(error)) return undefined;
+    throw error;
+  }
+  return parseRecords(data, options.streamId, version, options.codec).records;
+}
+
 /**
  * Write the whole buffer, looping on short writes. The handle is opened in
  * append mode and no `position` is passed, so the kernel places every write at

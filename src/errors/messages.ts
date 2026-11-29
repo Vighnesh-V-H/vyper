@@ -13,6 +13,8 @@ export const ERROR_MESSAGES = {
   configuration: {
     missingApiKey: (variable: string): string =>
       `${variable} is not set. Add it to .env first.`,
+    resumeRequiresSessionId:
+      "--resume requires a session id or a unique session id prefix",
   },
 
   // Agent loop
@@ -258,6 +260,14 @@ export const ERROR_MESSAGES = {
     noActiveTurn: "No session turn is being recorded",
     recordingFailed: (detail: string): string =>
       `Session event recording failed: ${detail}`,
+  },
+
+  sessionCatalog: {
+    queryRequired: "A session id or unique session id prefix is required",
+    notFound: (query: string): string =>
+      `No saved session matches "${query}"`,
+    ambiguous: (query: string, matches: readonly string[]): string =>
+      `Session "${query}" is ambiguous; matches: ${matches.join(", ")}`,
   },
 
   chat: {

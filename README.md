@@ -14,12 +14,21 @@ bun run index.ts
 
 Type a prompt and press Enter. The conversation continues across turns; use
 `/new` to start a separate chat and `/exit` to quit. Ctrl+C aborts the current
-turn.
+turn. `/resume` lists saved sessions in an arrow-key picker; select one and press
+Enter to load and continue its conversation. `/resume <id or unique prefix>`
+loads one directly.
 
 To run a single prompt and exit:
 
 ```bash
 bun run index.ts "summarize src/agent/agent.ts"
+```
+
+To continue a saved session, pass `--resume` (or `-r`) with its id or a unique
+prefix, followed by an optional prompt:
+
+```bash
+bun run index.ts --resume 3f2a "now add tests"
 ```
 
 Set `GOOGLE_GENERATIVE_AI_API_KEY` before running.
@@ -34,7 +43,7 @@ an `id` and `parentId` link. The prompt event is flushed before the model call;
 completed turns append their full message snapshot. Completed, max-steps, and
 aborted turns commit the conversation they reached, preserving partial progress
 on cancellation. A new CLI invocation starts a prompt-named chat unless
-`VYPER_SESSION_ID` is set to resume one explicitly.
+`--resume`, `/resume`, or `VYPER_SESSION_ID` selects an existing session.
 Failed turns are retracted from active history while their events remain in the
 append-only log.
 
@@ -44,6 +53,9 @@ context limit and then fail explicitly at the provider rather than losing
 history.
 
 - `VYPER_SESSION_ID` selects a session to resume explicitly.
+- `--resume <id>` (or `-r`) selects a session for a CLI invocation; `/resume`
+  opens an arrow-key picker and `/resume <id or unique prefix>` switches the
+  interactive chat or TUI to a session directly.
 - `VYPER_SESSION_DIR` overrides the storage directory (relative paths resolve
   from the project directory).
 - `/new` and `/clear` start a separate chat file.

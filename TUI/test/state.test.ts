@@ -5,14 +5,26 @@ import {
   AgentStatus,
 } from "../../src/types/agent";
 import type { AgentEvent, AgentResult } from "../../src/types/agent";
-import { asToolCallId } from "../../src/types/ids";
+import { asSessionId, asToolCallId } from "../../src/types/ids";
+import type { Message } from "../../src/types/message";
+import type { SessionSummary } from "../../src/session/catalog";
 import {
   chatReducer,
   createInitialChatState,
   describePhase,
+  transcriptFromMessages,
 } from "../src/chat/state";
 
 const CALL_ID = asToolCallId("call-1");
+const SESSION_SUMMARY: SessionSummary = {
+  sessionId: asSessionId("saved-session"),
+  createdAt: 1,
+  updatedAt: 2,
+  model: "test-model",
+  cwd: "/work",
+  messageCount: 2,
+  lastPrompt: "hello",
+};
 
 function apply(
   state = createInitialChatState(),
@@ -228,6 +240,180 @@ describe("chatReducer", () => {
     );
 
     expect(state).toEqual(createInitialChatState());
+  });
+});
+
+describe("session history", () => {
+  test("hydrates user, assistant, and paired tool rows", () => {
+    const callId = asToolCallId("call-1");
+    const messages: Message[] = [
+      { role: "user", content: "inspect" },
+      {
+        role: "assistant",
+        content: "checking",
+        toolCalls: [
+          { id: callId, name: "read", arguments: { path: "a.ts" } },
+        ],
+      },
+      { role: "tool", toolCallId: callId, content: "file body" },
+      { role: "assistant", content: "done" },
+    ];
+
+    const history = transcriptFromMessages(messages);
+    expect(history.items.map((item) => item.kind)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+    ]);
+    expect(history.items[2]).toMatchObject({
+      kind: "tool",
+      callId,
+      name: "read",
+      status: "ok",
+      detail: "file body",
+    });
+    expect(history.nextId).toBe(5);
+  });
+
+  test("marks missing tool results and keeps orphan results visible", () => {
+    const missing = asToolCallId("missing");
+    const orphan = asToolCallId("orphan");
+    const history = transcriptFromMessages([
+      {
+        role: "assistant",
+        toolCalls: [{ id: missing, name: "read", arguments: {} }],
+      },
+      { role: "tool", toolCallId: orphan, content: "orphan output" },
+    ]);
+
+    expect(history.items).toMatchObject([
+      {
+        kind: "tool",
+        callId: missing,
+        status: "error",
+        detail: "no recorded result",
+      },
+      {
+        kind: "tool",
+        callId: orphan,
+        name: "tool",
+        status: "ok",
+        detail: "orphan output",
+      },
+    ]);
+  });
+
+  test("a resumed action replaces the transcript and reports the session", () => {
+    const state = chatReducer(
+      {
+        ...createInitialChatState(),
+        phase: "failed",
+        error: "boom",
+      },
+      {
+        type: "resumed",
+        sessionId: "saved-session",
+        messages: [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: "hi" },
+        ],
+      },
+    );
+
+    expect(state.sessionId).toBe("saved-session");
+    expect(state.phase).toBe("ready");
+    expect(state.error).toBeUndefined();
+    expect(state.items.slice(0, 2)).toMatchObject([
+      { kind: "user", text: "hello" },
+      { kind: "assistant", text: "hi", partial: false },
+    ]);
+    expect(state.items.at(-1)).toMatchObject({
+      kind: "notice",
+      tone: "success",
+      text: "resumed session saved-session · 2 messages",
+    });
+  });
+
+  test("resume-started leaves the previous failure behind", () => {
+    const state = chatReducer(
+      {
+        ...createInitialChatState(),
+        phase: "failed",
+        error: "boom",
+      },
+      { type: "resume-started" },
+    );
+
+    expect(state.phase).toBe("running");
+    expect(state.error).toBeUndefined();
+  });
+
+  test("sessions-listed opens the picker and arrow selection wraps", () => {
+    const sessions: SessionSummary[] = [
+      {
+        sessionId: asSessionId("newer"),
+        createdAt: 1,
+        updatedAt: 2,
+        model: "test-model",
+        cwd: "/work",
+        messageCount: 3,
+        lastPrompt: "fix the parser",
+      },
+      {
+        sessionId: asSessionId("older"),
+        createdAt: 1,
+        updatedAt: 1,
+        model: "test-model",
+        cwd: "/work",
+        messageCount: 1,
+      },
+    ];
+
+    const opened = chatReducer(createInitialChatState(), {
+      type: "sessions-listed",
+      sessions,
+    });
+    expect(opened.phase).toBe("ready");
+    expect(opened.resumePicker).toEqual({ sessions, selected: 0 });
+
+    const down = chatReducer(opened, { type: "resume-selection", delta: 1 });
+    expect(down.resumePicker?.selected).toBe(1);
+
+    const wrapped = chatReducer(down, {
+      type: "resume-selection",
+      delta: 1,
+    });
+    expect(wrapped.resumePicker?.selected).toBe(0);
+
+    const up = chatReducer(wrapped, { type: "resume-selection", delta: -1 });
+    expect(up.resumePicker?.selected).toBe(1);
+
+    const closed = chatReducer(up, { type: "resume-picker-closed" });
+    expect(closed.resumePicker).toBeUndefined();
+  });
+
+  test("an empty session list still opens the picker", () => {
+    const state = chatReducer(createInitialChatState(), {
+      type: "sessions-listed",
+      sessions: [],
+    });
+
+    expect(state.resumePicker).toEqual({ sessions: [], selected: 0 });
+    expect(
+      chatReducer(state, { type: "resume-selection", delta: 1 }),
+    ).toBe(state);
+  });
+
+  test("resume-started closes the picker", () => {
+    const opened = chatReducer(createInitialChatState(), {
+      type: "sessions-listed",
+      sessions: [SESSION_SUMMARY],
+    });
+
+    const state = chatReducer(opened, { type: "resume-started" });
+    expect(state.phase).toBe("running");
+    expect(state.resumePicker).toBeUndefined();
   });
 });
 

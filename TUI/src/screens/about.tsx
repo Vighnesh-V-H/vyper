@@ -74,7 +74,8 @@ export function AboutScreen(props: AboutScreenProps) {
         <KeyHint keyName="ctrl+n" label="start a new session" />
         <KeyHint keyName="ctrl+c" label="abort, then quit" />
         <text fg={theme.textDim} paddingTop={1}>
-          /new in the composer also starts a fresh chat.
+          /new in the composer also starts a fresh chat; /resume opens a picker
+          where arrows select a saved session and enter continues it.
         </text>
       </box>
 

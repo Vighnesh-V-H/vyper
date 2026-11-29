@@ -5,6 +5,17 @@ export {
   readJsonValue,
   SessionEventCodec,
 } from "./codec";
+export {
+  listSessions,
+  resolveSessionId,
+  sessionExists,
+} from "./catalog";
+export type {
+  ResolveSessionOptions,
+  SessionCatalogOptions,
+  SessionExistsOptions,
+  SessionSummary,
+} from "./catalog";
 export { ChatSession } from "./chat";
 export type {
   ChatSessionOpenOptions,

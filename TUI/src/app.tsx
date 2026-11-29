@@ -5,7 +5,9 @@ import type { TuiConfig } from "./types";
 import { useChat } from "./chat/use-chat";
 import { Header, StatusBar } from "./components/chrome";
 import { ChatScreen } from "./screens/chat";
-import { COMMANDS, matchingCommands } from "./commands";
+import { matchingCommands, parseCommand } from "./commands";
+import type { TuiCommand } from "./commands";
+import { sessionPickerAction } from "../../src/session/picker";
 
 export interface AppProps {
   readonly config: TuiConfig;
@@ -27,11 +29,11 @@ export function App(props: AppProps) {
   );
 
   const executeCommand = useCallback(
-    (commandName: string): void => {
-      const command = COMMANDS.find((item) => item.name === commandName);
-      if (command === undefined) return;
+    (command: TuiCommand, args: string): void => {
       if (command.action === "new") {
         void chat.startNew();
+      } else if (command.action === "resume") {
+        void chat.resume(args);
       } else if (!chat.busy) {
         props.onExit();
       }
@@ -42,9 +44,9 @@ export function App(props: AppProps) {
 
   const submit = useCallback(
     (value: string): void => {
-      const command = value.trim().toLowerCase();
-      if (COMMANDS.some((item) => item.name === command)) {
-        executeCommand(command);
+      const parsed = parseCommand(value);
+      if (parsed !== undefined) {
+        executeCommand(parsed.command, parsed.args);
         return;
       }
       void chat.send(value);
@@ -53,6 +55,30 @@ export function App(props: AppProps) {
   );
 
   useKeyboard((key) => {
+    if (chat.state.resumePicker !== undefined) {
+      const action = sessionPickerAction(key);
+      if (action === "up") {
+        key.preventDefault();
+        chat.moveResumeSelection(-1);
+        return;
+      }
+      if (action === "down") {
+        key.preventDefault();
+        chat.moveResumeSelection(1);
+        return;
+      }
+      if (action === "select") {
+        key.preventDefault();
+        void chat.resumeSelected();
+        return;
+      }
+      if (action === "cancel") {
+        key.preventDefault();
+        chat.closeResumePicker();
+        return;
+      }
+    }
+
     if (commandSuggestions.length > 0 && key.name === "down") {
       key.preventDefault();
       setSelectedCommand((current) => (current + 1) % commandSuggestions.length);
@@ -70,14 +96,16 @@ export function App(props: AppProps) {
     if (commandSuggestions.length > 0 && key.name === "tab") {
       key.preventDefault();
       const command = commandSuggestions[selectedCommand];
-      if (command !== undefined) setDraft(`${command.name} `);
+      if (command !== undefined) {
+        setDraft(command.action === "resume" ? `${command.name} ` : command.name);
+      }
       return;
     }
 
     if (commandSuggestions.length > 0 && key.name === "return") {
       key.preventDefault();
       const command = commandSuggestions[selectedCommand];
-      if (command !== undefined) executeCommand(command.name);
+      if (command !== undefined) executeCommand(command, "");
       return;
     }
 
