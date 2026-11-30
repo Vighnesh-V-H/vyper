@@ -152,4 +152,7 @@ export function validateToolDefinition(value: unknown): asserts value is ToolDef
   if (typeof value.render !== "function") {
     invalid(ERROR_MESSAGES.toolDefinition.renderMustBeFunction(label));
   }
+  if (value.approval !== undefined && typeof value.approval !== "function") {
+    invalid(ERROR_MESSAGES.toolDefinition.approvalMustBeFunction(label));
+  }
 }

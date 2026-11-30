@@ -7,6 +7,10 @@ import {
 } from "../errors";
 import { ToolExecutionErrorKind } from "../types/tools";
 import type {
+  ToolApprovalOutcome,
+  ToolApprovalProvider,
+  ToolApprovalPrompt,
+  ToolApprovalRequest,
   ToolCatalog,
   ToolContext,
   ToolExecutionRequest,
@@ -17,6 +21,8 @@ import { omitUndefined } from "../util/omit-undefined";
 export type { ToolExecutionRequest };
 
 export interface ExecuteToolOptions extends ToolContext, ToolExecutionRequest {
+  /** Human gate for calls whose tool definition marks them restricted. */
+  readonly approvalProvider?: ToolApprovalProvider;
   /** One-shot override for the engine-level timeout. */
   readonly timeoutMs?: number;
   /** One-shot override for the rendered-output cap. */
@@ -30,11 +36,20 @@ export interface ToolExecutionEngineOptions {
   readonly maxResultChars?: number;
   /** Maximum concurrent calls in executeMany(). Defaults to 1 (sequential). */
   readonly concurrency?: number;
+  /** Human gate for calls whose tool definition marks them restricted. */
+  readonly approvalProvider?: ToolApprovalProvider;
 }
 
 export interface ToolExecutionCallbacks {
   /** Called when a call enters the executor, including cancelled/unknown calls. */
   readonly onStart?: (request: ToolExecutionRequest) => void | Promise<void>;
+  /** Called immediately before asking a human to approve a restricted call. */
+  readonly onApprovalRequested?: (approval: ToolApprovalRequest) => void | Promise<void>;
+  /** Called after a human decision is received. */
+  readonly onApprovalResolved?: (
+    approval: ToolApprovalRequest,
+    outcome: ToolApprovalOutcome,
+  ) => void | Promise<void>;
   /** Called as each result settles, in completion order. */
   readonly onResult?: (result: ToolExecutionResult) => void | Promise<void>;
 }
@@ -46,6 +61,19 @@ async function notify<T>(
   if (!callback) return;
   try {
     await callback(value);
+  } catch {
+    // Observability callbacks must not affect execution.
+  }
+}
+
+async function notifyApprovalResolved(
+  callback: ToolExecutionCallbacks["onApprovalResolved"],
+  approval: ToolApprovalRequest,
+  outcome: ToolApprovalOutcome,
+): Promise<void> {
+  if (!callback) return;
+  try {
+    await callback(approval, outcome);
   } catch {
     // Observability callbacks must not affect execution.
   }
@@ -85,6 +113,56 @@ function normalizePositiveInteger(
   return value;
 }
 
+function validApprovalPrompt(value: unknown): value is ToolApprovalPrompt {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "display" in value &&
+    typeof value.display === "string" &&
+    value.display.trim().length > 0 &&
+    value.display.length <= 3_200 &&
+    "reason" in value &&
+    typeof value.reason === "string" &&
+    value.reason.trim().length > 0 &&
+    value.reason.length <= 1_000
+  );
+}
+
+function validApprovalOutcome(value: unknown): value is ToolApprovalOutcome {
+  if (typeof value !== "object" || value === null || !("kind" in value)) {
+    return false;
+  }
+  if (value.kind === "approved") return true;
+  return (
+    value.kind === "declined" &&
+    (!("reason" in value) || value.reason === undefined || typeof value.reason === "string")
+  );
+}
+
+function waitForSignal<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    operation.catch(() => {});
+    return Promise.reject(new ToolCancelledError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener("abort", onAbort);
+      reject(new ToolCancelledError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    operation.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        signal.aborted ? reject(new ToolCancelledError()) : resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Executes tool calls with explicit cancellation, timeout, result bounding,
  * and error classification.
@@ -98,6 +176,7 @@ export class ToolExecutionEngine {
   readonly #timeoutMs: number | undefined;
   readonly #maxResultChars: number;
   readonly #concurrency: number;
+  readonly #approvalProvider: ToolApprovalProvider | undefined;
 
   constructor(catalog: ToolCatalog, options: ToolExecutionEngineOptions = {}) {
     if (!catalog || typeof catalog.get !== "function" || typeof catalog.list !== "function") {
@@ -120,6 +199,13 @@ export class ToolExecutionEngine {
       DEFAULT_CONCURRENCY,
       ERROR_MESSAGES.executor.concurrencyMustBePositiveInteger,
     );
+    if (
+      options.approvalProvider !== undefined &&
+      (!options.approvalProvider || typeof options.approvalProvider.request !== "function")
+    ) {
+      throw new ConfigurationError("approvalProvider must provide request()");
+    }
+    this.#approvalProvider = options.approvalProvider;
   }
 
   async execute(
@@ -198,6 +284,106 @@ export class ToolExecutionEngine {
       deferContext: context.deferContext,
       concludeTurn: context.concludeTurn,
     });
+
+    let approvalPrompt: ToolApprovalPrompt | undefined;
+    try {
+      approvalPrompt = tool.approval?.(args);
+    } catch (error) {
+      return fail(
+        ToolExecutionErrorKind.Execution,
+        ERROR_MESSAGES.executor.approvalPromptFailed(request.name, errorMessage(error)),
+      );
+    }
+    if (approvalPrompt !== undefined) {
+      if (!validApprovalPrompt(approvalPrompt)) {
+        return fail(
+          ToolExecutionErrorKind.Execution,
+          ERROR_MESSAGES.executor.invalidApprovalPrompt(request.name),
+        );
+      }
+      if (this.#approvalProvider === undefined) {
+        return fail(
+          ToolExecutionErrorKind.ApprovalRequired,
+          ERROR_MESSAGES.executor.approvalProviderRequired(request.name),
+        );
+      }
+      const approval: ToolApprovalRequest = {
+        callId: request.callId,
+        toolName: request.name,
+        display: approvalPrompt.display,
+        reason: approvalPrompt.reason,
+      };
+      await notify(callbacks?.onApprovalRequested, { ...approval });
+      let outcome: unknown;
+      try {
+        outcome = await waitForSignal(
+          this.#approvalProvider.request({ ...approval }, { signal }),
+          signal,
+        );
+      } catch (error) {
+        const decline: ToolApprovalOutcome = {
+          kind: "declined",
+          reason: timedOut()
+            ? ERROR_MESSAGES.executor.timedOut(this.#timeoutMs)
+            : context.signal.aborted
+              ? ERROR_MESSAGES.tools.executionCancelled
+              : ERROR_MESSAGES.executor.approvalFailed(errorMessage(error)),
+        };
+        await notifyApprovalResolved(
+          callbacks?.onApprovalResolved,
+          { ...approval },
+          decline,
+        );
+        if (timedOut()) {
+          return fail(
+            ToolExecutionErrorKind.Timeout,
+            ERROR_MESSAGES.executor.timedOut(this.#timeoutMs),
+          );
+        }
+        if (context.signal.aborted) return cancelled();
+        return fail(
+          ToolExecutionErrorKind.Execution,
+          ERROR_MESSAGES.executor.approvalFailed(errorMessage(error)),
+        );
+      }
+      if (!validApprovalOutcome(outcome)) {
+          await notifyApprovalResolved(callbacks?.onApprovalResolved, { ...approval }, {
+          kind: "declined",
+          reason: ERROR_MESSAGES.executor.invalidApprovalOutcome,
+        });
+        return fail(
+          ToolExecutionErrorKind.Execution,
+          ERROR_MESSAGES.executor.invalidApprovalOutcome,
+        );
+      }
+      const decision: ToolApprovalOutcome = outcome.kind === "approved"
+        ? { kind: "approved" }
+        : {
+            kind: "declined",
+            ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+          };
+      await notifyApprovalResolved(
+        callbacks?.onApprovalResolved,
+        { ...approval },
+        { ...decision },
+      );
+      if (decision.kind === "declined") {
+        return fail(
+          ToolExecutionErrorKind.ApprovalDeclined,
+          ERROR_MESSAGES.executor.approvalDeclined(decision.reason),
+        );
+      }
+    }
+
+    if (signal.aborted) {
+      if (timedOut()) {
+        return fail(
+          ToolExecutionErrorKind.Timeout,
+          ERROR_MESSAGES.executor.timedOut(this.#timeoutMs),
+        );
+      }
+      return cancelled();
+    }
 
     let onAbort: (() => void) | undefined;
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -313,6 +499,7 @@ export async function executeTool(
     omitUndefined({
       timeoutMs: options.timeoutMs,
       maxResultChars: options.maxResultChars,
+      approvalProvider: options.approvalProvider,
     }),
   );
   return engine.execute(options, options);

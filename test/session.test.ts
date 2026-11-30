@@ -615,6 +615,30 @@ describe("SessionEventCodec", () => {
     });
   });
 
+  test("decodes tool approval outcomes from persisted tool results", () => {
+    const decoded = codec.decode({
+      type: SessionEventType.ToolCompleted,
+      turnId: "turn-1",
+      step: 1,
+      result: {
+        callId: "call-1",
+        name: "delete",
+        content: "Human declined the tool call",
+        isError: true,
+        errorKind: "approval-declined",
+        durationMs: 1,
+      },
+    });
+
+    expect(decoded).toMatchObject({
+      type: SessionEventType.ToolCompleted,
+      result: {
+        errorKind: "approval-declined",
+        isError: true,
+      },
+    });
+  });
+
   test("decodes aborted partial snapshots and partial response markers", () => {
     const aborted = codec.decode({
       type: SessionEventType.TurnFinished,

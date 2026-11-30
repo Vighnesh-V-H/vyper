@@ -1,7 +1,12 @@
 import { AgentEventType, AgentStatus } from "../../../src/types/agent";
 import type { AgentEvent, AgentResult } from "../../../src/types/agent";
 import type { TokenUsage } from "../../../src/types/context";
-import { formatUsage, preview } from "../format";
+import { ToolExecutionErrorKind } from "../../../src/types/tools";
+import type {
+  ToolApprovalOutcome,
+  ToolApprovalRequest,
+} from "../../../src/types/tools";
+import { formatUsage, preview, stripAnsi } from "../format";
 
 export type NoticeTone = "muted" | "success" | "warning" | "danger";
 
@@ -23,7 +28,12 @@ export interface ToolTranscriptItem {
   readonly kind: "tool";
   readonly callId: string;
   readonly name: string;
-  readonly status: "running" | "ok" | "error";
+  readonly status:
+    | "running"
+    | "awaiting-approval"
+    | "ok"
+    | "error"
+    | "declined";
   readonly detail?: string;
   readonly durationMs?: number;
 }
@@ -48,6 +58,7 @@ export interface ChatState {
   readonly phase: ChatPhase;
   readonly step: number;
   readonly activeTool: string | undefined;
+  readonly pendingApprovals: readonly ToolApprovalRequest[];
   readonly tokensEstimated: number | undefined;
   readonly usage: TokenUsage;
   readonly sessionId: string | undefined;
@@ -59,6 +70,12 @@ export interface ChatState {
 export type ChatAction =
   | { readonly type: "prompt"; readonly text: string }
   | { readonly type: "session-opened"; readonly sessionId: string }
+  | { readonly type: "approval-requested"; readonly approval: ToolApprovalRequest }
+  | {
+      readonly type: "approval-resolved";
+      readonly approval: ToolApprovalRequest;
+      readonly outcome: ToolApprovalOutcome;
+    }
   | { readonly type: "agent-event"; readonly event: AgentEvent }
   | { readonly type: "finished"; readonly result: AgentResult }
   | { readonly type: "cancelled" }
@@ -73,6 +90,7 @@ export function createInitialChatState(): ChatState {
     phase: "idle",
     step: 0,
     activeTool: undefined,
+    pendingApprovals: [],
     tokensEstimated: undefined,
     usage: EMPTY_USAGE,
     sessionId: undefined,
@@ -138,7 +156,11 @@ function applyToolResult(
     found = true;
     return {
       ...item,
-      status: result.isError ? ("error" as const) : ("ok" as const),
+      status: result.isError
+        ? result.errorKind === ToolExecutionErrorKind.ApprovalDeclined
+          ? ("declined" as const)
+          : ("error" as const)
+        : ("ok" as const),
       durationMs: result.durationMs,
       ...(result.isError
         ? { detail: preview(result.content, 180) }
@@ -157,7 +179,11 @@ function applyToolResult(
             kind: "tool" as const,
             callId: result.callId,
             name: result.name,
-            status: result.isError ? ("error" as const) : ("ok" as const),
+            status: result.isError
+              ? result.errorKind === ToolExecutionErrorKind.ApprovalDeclined
+                ? ("declined" as const)
+                : ("error" as const)
+              : ("ok" as const),
             durationMs: result.durationMs,
             ...(result.isError
               ? { detail: preview(result.content, 180) }
@@ -172,6 +198,9 @@ function applyToolResult(
   );
   return {
     ...next,
+    pendingApprovals: next.pendingApprovals.filter(
+      (approval) => approval.callId !== result.callId,
+    ),
     activeTool: running?.kind === "tool" ? running.name : undefined,
   };
 }
@@ -193,6 +222,7 @@ function finish(
     ...state,
     step: result.steps,
     activeTool: undefined,
+    pendingApprovals: [],
     usage: result.usage,
     error: undefined,
   };
@@ -252,6 +282,21 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "session-opened":
       return { ...state, sessionId: action.sessionId };
 
+    case "approval-requested":
+      return applyEvent(state, {
+        type: AgentEventType.ToolApprovalRequested,
+        step: state.step,
+        approval: action.approval,
+      });
+
+    case "approval-resolved":
+      return applyEvent(state, {
+        type: AgentEventType.ToolApprovalResolved,
+        step: state.step,
+        approval: action.approval,
+        outcome: action.outcome,
+      });
+
     case "cancelled":
       return notice(
         { ...state, phase: "aborted", activeTool: undefined, error: undefined },
@@ -265,6 +310,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           ...state,
           phase: "failed",
           activeTool: undefined,
+          pendingApprovals: [],
           error: action.message,
         },
         "danger",
@@ -317,6 +363,66 @@ function applyEvent(state: ChatState, event: AgentEvent): ChatState {
         activeTool: event.name,
       };
 
+    case AgentEventType.ToolApprovalRequested: {
+      const approval = event.approval;
+      if (state.pendingApprovals.some((item) => item.callId === approval.callId)) {
+        return state;
+      }
+      const detail = `${stripAnsi(approval.display)} · ${preview(approval.reason, 240)}`;
+      let found = false;
+      const items = state.items.map((item) => {
+        if (item.kind !== "tool" || item.callId !== approval.callId) return item;
+        found = true;
+        return { ...item, status: "awaiting-approval" as const, detail };
+      });
+      const next = found
+        ? { ...state, items }
+        : {
+            ...state,
+            items: [
+              ...items,
+              {
+                id: `tool-${state.nextId}`,
+                kind: "tool" as const,
+                callId: approval.callId,
+                name: approval.toolName,
+                status: "awaiting-approval" as const,
+                detail,
+              },
+            ],
+            nextId: state.nextId + 1,
+          };
+      return {
+        ...next,
+        pendingApprovals: [...next.pendingApprovals, approval],
+      };
+    }
+
+    case AgentEventType.ToolApprovalResolved: {
+      const { approval, outcome } = event;
+      if (!state.pendingApprovals.some((item) => item.callId === approval.callId)) {
+        return state;
+      }
+      const detail = outcome.kind === "approved"
+        ? `Approved · ${preview(approval.reason, 120)}`
+        : `Declined${outcome.reason ? ` · ${preview(outcome.reason, 120)}` : ""}`;
+      return {
+        ...state,
+        pendingApprovals: state.pendingApprovals.filter(
+          (item) => item.callId !== approval.callId,
+        ),
+        items: state.items.map((item) =>
+          item.kind !== "tool" || item.callId !== approval.callId
+            ? item
+            : {
+                ...item,
+                status: outcome.kind === "approved" ? "running" : "declined",
+                detail,
+              },
+        ),
+      };
+    }
+
     case AgentEventType.ToolResult:
       return applyToolResult(state, event);
 
@@ -353,6 +459,12 @@ export function describePhase(state: ChatState): PhaseDescription {
     case "idle":
       return { label: "ready", tone: "muted" };
     case "running":
+      if (state.pendingApprovals[0] !== undefined) {
+        return {
+          label: `approval ${state.pendingApprovals[0].toolName}`,
+          tone: "warning",
+        };
+      }
       if (state.activeTool !== undefined) {
         return { label: `tool ${state.activeTool}`, tone: "warning" };
       }

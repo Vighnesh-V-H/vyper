@@ -2,7 +2,13 @@ import type { ContextManager, TokenUsage } from "./context";
 import type { ToolCallId } from "./ids";
 import type { Message } from "./message";
 import type { Model, ModelResponse } from "./model";
-import type { ToolCatalog, ToolExecutionResult } from "./tools";
+import type {
+  ToolApprovalOutcome,
+  ToolApprovalProvider,
+  ToolApprovalRequest,
+  ToolCatalog,
+  ToolExecutionResult,
+} from "./tools";
 
 /** Receives every event that survives interception. Errors are isolated. */
 export type AgentEventHandler = (event: AgentEvent) => void | Promise<void>;
@@ -50,6 +56,8 @@ export enum AgentEventType {
   ContextPrepared = "context-prepared",
   ModelResponse = "model-response",
   ToolStart = "tool-start",
+  ToolApprovalRequested = "tool-approval-requested",
+  ToolApprovalResolved = "tool-approval-resolved",
   ToolResult = "tool-result",
   Warning = "warning",
   Error = "error",
@@ -84,6 +92,19 @@ export interface AgentToolStartEvent {
   step: number;
   callId: ToolCallId;
   name: string;
+}
+
+export interface AgentToolApprovalRequestedEvent {
+  type: AgentEventType.ToolApprovalRequested;
+  step: number;
+  approval: ToolApprovalRequest;
+}
+
+export interface AgentToolApprovalResolvedEvent {
+  type: AgentEventType.ToolApprovalResolved;
+  step: number;
+  approval: ToolApprovalRequest;
+  outcome: ToolApprovalOutcome;
 }
 
 export interface AgentToolResultEvent {
@@ -122,6 +143,8 @@ export type AgentEvent =
   | AgentContextPreparedEvent
   | AgentModelResponseEvent
   | AgentToolStartEvent
+  | AgentToolApprovalRequestedEvent
+  | AgentToolApprovalResolvedEvent
   | AgentToolResultEvent
   | AgentWarningEvent
   | AgentErrorEvent
@@ -219,6 +242,8 @@ export interface AgentOptions {
   readonly toolTimeoutMs?: number;
   /** Safety cap for tool output placed in the conversation. Defaults to 100k characters. */
   readonly maxToolResultChars?: number;
+  /** Restricted tool calls fail closed unless a human approval provider is supplied. */
+  readonly approvalProvider?: ToolApprovalProvider;
   /** Observer for every event that survives interception. */
   readonly onEvent?: AgentEventHandler;
   /** Interceptors that may rewrite or block events, in execution order. */

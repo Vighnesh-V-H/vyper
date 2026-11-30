@@ -56,6 +56,7 @@ export {
 export { defineTool } from "./tools/define-tool";
 export type { DefinedTool, DefineToolOptions } from "./tools/define-tool";
 export { read } from "./tools/builtin/read";
+export { deleteFile } from "./tools/builtin/delete";
 export { grep } from "./tools/builtin/grep";
 export { bash } from "./tools/builtin/bash";
 

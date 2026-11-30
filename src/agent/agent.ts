@@ -31,6 +31,8 @@ import type {
 } from "../types/model";
 import { ToolExecutionErrorKind } from "../types/tools";
 import type {
+  ToolApprovalOutcome,
+  ToolApprovalRequest,
   ToolCatalog,
   ToolDefinition,
   ToolExecutionResult,
@@ -175,6 +177,12 @@ function normalizeAgentOptions(options: AgentOptions): NormalizedAgentOptions {
       ERROR_MESSAGES.agent.interceptorsMustBeFunctions,
     );
   }
+  if (
+    options.approvalProvider !== undefined &&
+    (!options.approvalProvider || typeof options.approvalProvider.request !== "function")
+  ) {
+    throw new ConfigurationError("approvalProvider must provide request()");
+  }
 
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   if (!Number.isInteger(maxSteps) || maxSteps <= 0) {
@@ -189,6 +197,7 @@ function normalizeAgentOptions(options: AgentOptions): NormalizedAgentOptions {
       timeoutMs: options.toolTimeoutMs,
       concurrency: options.toolConcurrency,
       maxResultChars: options.maxToolResultChars,
+      approvalProvider: options.approvalProvider,
     }),
   };
 }
@@ -743,6 +752,22 @@ export class Agent {
                 step,
                 callId: request.callId,
                 name: request.name,
+              }),
+            onApprovalRequested: (approval: ToolApprovalRequest) =>
+              emit({
+                type: AgentEventType.ToolApprovalRequested,
+                step,
+                approval,
+              }),
+            onApprovalResolved: (
+              approval: ToolApprovalRequest,
+              outcome: ToolApprovalOutcome,
+            ) =>
+              emit({
+                type: AgentEventType.ToolApprovalResolved,
+                step,
+                approval,
+                outcome,
               }),
             onResult: (result) =>
               emit({

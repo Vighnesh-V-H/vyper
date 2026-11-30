@@ -54,8 +54,14 @@ function toolStatus(tool: ToolTranscriptItem): {
   readonly color: string;
   readonly label: string;
 } {
+  if (tool.status === "awaiting-approval") {
+    return { icon: "?", color: theme.warning, label: "approval required" };
+  }
   if (tool.status === "running") {
     return { icon: "◌", color: theme.warning, label: "running" };
+  }
+  if (tool.status === "declined") {
+    return { icon: "✖", color: theme.warning, label: "declined" };
   }
   if (tool.status === "error") {
     return { icon: "✖", color: theme.danger, label: "failed" };
@@ -161,6 +167,7 @@ export function Transcript(props: TranscriptProps) {
 export interface ComposerProps {
   readonly value: string;
   readonly running: boolean;
+  readonly approvalPending: boolean;
   readonly hasApiKey: boolean;
   readonly commandSuggestions: readonly TuiCommand[];
   readonly selectedCommand: number;
@@ -169,14 +176,16 @@ export interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const placeholder = props.running
-    ? "Vyper is working · esc aborts"
-    : props.hasApiKey
-      ? "Ask Vyper to read, find, run, or explain…"
-      : "Set GOOGLE_GENERATIVE_AI_API_KEY in .env to chat";
+  const placeholder = props.approvalPending
+    ? "Approval pending · type y + enter to proceed, n + enter to decline"
+    : props.running
+      ? "Vyper is working · esc aborts"
+      : props.hasApiKey
+        ? "Ask Vyper to read, find, run, or explain…"
+        : "Set GOOGLE_GENERATIVE_AI_API_KEY in .env to chat";
 
   const submit = (next: string): void => {
-    if (props.running) return;
+    if (props.running && !props.approvalPending) return;
     const prompt = next.trim();
     if (prompt.length === 0) return;
     props.onDraftChange("");

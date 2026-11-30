@@ -327,6 +327,8 @@ function readToolResult(value: unknown, label: string): ToolExecutionResult {
             ToolExecutionErrorKind.Cancelled,
             ToolExecutionErrorKind.Timeout,
             ToolExecutionErrorKind.Execution,
+            ToolExecutionErrorKind.ApprovalRequired,
+            ToolExecutionErrorKind.ApprovalDeclined,
           ],
           `${label}.errorKind`,
         );

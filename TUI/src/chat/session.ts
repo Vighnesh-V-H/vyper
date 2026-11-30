@@ -8,6 +8,7 @@ import { SessionEventCodec } from "../../../src/session/codec";
 import { ChatSession } from "../../../src/session/chat";
 import { SessionLog } from "../../../src/session/log";
 import type { AgentEventHandler } from "../../../src/types/agent";
+import type { ToolApprovalProvider } from "../../../src/types/tools";
 import { asSessionId } from "../../../src/types/ids";
 import type { SessionEvent } from "../../../src/types/session";
 import type { TuiConfig } from "../types";
@@ -16,6 +17,7 @@ export interface OpenChatOptions {
   readonly config: TuiConfig;
   readonly firstPrompt: string;
   readonly onEvent: AgentEventHandler;
+  readonly approvalProvider?: ToolApprovalProvider;
 }
 
 export interface OpenChatResult {
@@ -43,6 +45,7 @@ export async function openChatSession(
     cwd: config.cwd,
     maxSteps: config.maxSteps,
     toolConcurrency: config.toolConcurrency,
+    approvalProvider: options.approvalProvider,
     onEventError: () => {
       // Observer failures must never corrupt the terminal or the run.
     },
