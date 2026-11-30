@@ -51,6 +51,17 @@ history.
 Library users can compose `FileEventLog`,
 `SessionLog.open()`, and `ChatSession.open()` directly.
 
+## Command sandboxing
+
+Command execution is disabled by default in the built-in `bash` tool. To enable
+it, configure a policy-compiled `SandboxSpec` and an OS sandbox broker. The
+Linux backend uses bubblewrap namespaces and systemd cgroups; missing
+prerequisites fail closed. macOS and Windows currently have no verified backend
+and do not fall back to host execution. The broker is reusable by other
+command-backed tools; in-process JavaScript tools require a worker/VM to receive
+OS isolation. See [OS sandbox documentation](docs/os-sandbox.md) for setup and
+security limitations.
+
 To type check:
 
 ```bash

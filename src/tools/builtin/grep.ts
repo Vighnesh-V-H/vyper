@@ -13,6 +13,7 @@ import { optionalString, readArguments, requiredString } from "../arguments";
 import { defineTool } from "../define-tool";
 import {
   MAX_TOOL_FILE_BYTES,
+  isSensitivePath,
   readTextFile,
   resolveWorkingPath,
 } from "../file-access";
@@ -94,7 +95,7 @@ export const grep = defineTool({
       matches.length >= MAX_MATCHES;
 
     const searchFile = async (file: string): Promise<void> => {
-      if (limitReached()) return;
+      if (limitReached() || isSensitivePath(file)) return;
       scanned++;
       const fileContent = await readTextFile(
         file,
@@ -121,7 +122,7 @@ export const grep = defineTool({
     const visit = async (pathToVisit: string): Promise<void> => {
       if (signal.aborted || limitReached()) return;
       const statPath = await realpath(pathToVisit);
-      if (isOutsideRoot(root, statPath)) return;
+      if (isOutsideRoot(root, statPath) || isSensitivePath(statPath)) return;
       const metadata = await stat(statPath);
       if (metadata.isFile()) {
         await searchFile(statPath);

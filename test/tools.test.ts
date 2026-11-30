@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clockTool } from "../src/tools/builtin/clock";
@@ -110,6 +110,27 @@ describe("tool execution", () => {
     expect(result.content).toContain(
       "Path must stay inside the working directory",
     );
+  });
+
+  test("blocks reads of credential files and skips them during grep", async () => {
+    await withTempDirectory(async (directory) => {
+      await writeFile(join(directory, ".env"), "API_KEY=do-not-return\n");
+      await mkdir(join(directory, ".aws"));
+      await writeFile(join(directory, ".aws", "credentials"), "token=also-private\n");
+      await writeFile(join(directory, "source.ts"), "const ready = true;\n");
+
+      const directRead = await runTool("read", { path: ".env" }, directory);
+      expect(directRead.isError).toBe(true);
+      expect(directRead.content).toContain("credential or sensitive configuration");
+      const nestedRead = await runTool("read", { path: ".aws/credentials" }, directory);
+      expect(nestedRead.isError).toBe(true);
+
+      const search = await runTool("grep", { pattern: "API_KEY|token|ready" }, directory);
+      expect(search.isError).toBe(false);
+      expect(search.content).toContain("source.ts:1: const ready = true;");
+      expect(search.content).not.toContain("do-not-return");
+      expect(search.content).not.toContain("also-private");
+    });
   });
 
   test("bounds memory when reading an oversized file", async () => {

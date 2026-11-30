@@ -16,6 +16,12 @@ import type {
 import type { NormalizationContext } from "../types/sandbox";
 import type { ToolExecutionRequest } from "../types/tools";
 
+export { buildBubblewrapArguments, createOSSandboxBroker, LinuxSandboxBroker } from "./os-broker";
+export type {
+  BubblewrapArgumentsOptions,
+  OSCommandSandboxBrokerOptions,
+} from "./os-broker";
+
 /** Hashes the immutable identity and permission scope of a persisted grant. */
 export async function hashGrantIntegrity(
   grant: Pick<Grant, "sessionId" | "expiresAt" | "scope">,
