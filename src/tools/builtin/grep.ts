@@ -102,11 +102,8 @@ export const grep = defineTool({
         MAX_BYTES - bytes,
       );
       bytes += fileContent.bytesRead;
-      const lastLineBreak = fileContent.content.lastIndexOf("\n");
-      const content = fileContent.truncated
-        ? fileContent.content.slice(0, Math.max(0, lastLineBreak))
-        : fileContent.content;
-      const lines = content.split(/\r?\n/);
+      const lines = fileContent.content.split(/\r?\n/);
+      if (fileContent.truncated) lines.pop();
       for (let i = 0; i < lines.length && matches.length < MAX_MATCHES; i++) {
         const line = lines[i];
         if (line === undefined) continue;
@@ -133,6 +130,7 @@ export const grep = defineTool({
       if (!metadata.isDirectory()) return;
 
       const entries = await readdir(statPath, { withFileTypes: true });
+      entries.sort((left, right) => left.name.localeCompare(right.name));
       for (const entry of entries) {
         if (signal.aborted || limitReached()) break;
         if (entry.isDirectory()) {

@@ -127,20 +127,58 @@ describe("tool execution", () => {
     });
   });
 
-  test("keeps grep within its aggregate byte budget", async () => {
+  test("keeps complete CRLF lines when grep truncates a file", async () => {
     await withTempDirectory(async (directory) => {
       await writeFile(
         join(directory, "large.txt"),
-        `match\n${"x".repeat(MAX_TOOL_FILE_BYTES + 1)}`,
+        `match\r\n${"x".repeat(MAX_TOOL_FILE_BYTES + 1)}`,
       );
+      const result = await runTool(
+        "grep",
+        { pattern: "^match$" },
+        directory,
+      );
+
+      expect(result.content).toContain("large.txt:1: match");
+      expect(result.content).toContain("... results limited");
+    });
+  });
+
+  test("does not match a partial line as an empty line", async () => {
+    await withTempDirectory(async (directory) => {
+      await writeFile(
+        join(directory, "large.txt"),
+        "x".repeat(MAX_TOOL_FILE_BYTES + 1),
+      );
+      const result = await runTool(
+        "grep",
+        { pattern: "^$" },
+        directory,
+      );
+
+      expect(result.content).not.toContain("large.txt:");
+      expect(result.content).toContain("... results limited");
+    });
+  });
+
+  test("enforces grep's byte budget across files", async () => {
+    await withTempDirectory(async (directory) => {
+      const fileBytes = Math.floor(MAX_TOOL_FILE_BYTES / 2) + 1;
+      const secondFile = `${"x".repeat(fileBytes)}\nmatch\n`;
+      expect(fileBytes).toBeLessThan(MAX_TOOL_FILE_BYTES);
+      expect(Buffer.byteLength(secondFile)).toBeLessThan(MAX_TOOL_FILE_BYTES);
+      expect(fileBytes + Buffer.byteLength(secondFile)).toBeGreaterThan(
+        MAX_TOOL_FILE_BYTES,
+      );
+      await writeFile(join(directory, "a-first.txt"), "x".repeat(fileBytes));
+      await writeFile(join(directory, "z-second.txt"), secondFile);
       const result = await runTool(
         "grep",
         { pattern: "match" },
         directory,
       );
 
-      expect(result.isError).toBe(false);
-      expect(result.content).toContain("large.txt:1: match");
+      expect(result.content).not.toContain("match");
       expect(result.content).toContain("... results limited");
     });
   });
