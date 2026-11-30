@@ -13,10 +13,15 @@ import { omitUndefined } from "../../util/omit-undefined";
 import { readArguments, requiredNonBlankString } from "../arguments";
 import { defineTool } from "../define-tool";
 
+const MAX_COMMAND_LENGTH = 500;
+
 const parameters = {
   type: "object",
   properties: {
-    command: { type: "string", description: "Shell command to execute" },
+    command: {
+      type: "string",
+      description: "Shell command to execute",
+    },
   },
   required: ["command"],
   additionalProperties: false,
@@ -36,7 +41,6 @@ const SAFE_COMMANDS = new Set([
   "ls",
   "pwd",
   "which",
-  "find",
   "head",
   "tail",
   "wc",
@@ -45,23 +49,23 @@ const SAFE_COMMANDS = new Set([
 
 function parse(input: unknown): BashArgs {
   const value = readArguments(input);
-  return {
-    command: requiredNonBlankString(
-      value,
-      "command",
-      ERROR_MESSAGES.tools.commandMustBeNonEmptyString,
-    ).trim(),
-  };
+  const command = requiredNonBlankString(
+    value,
+    "command",
+    ERROR_MESSAGES.tools.commandMustBeNonEmptyString,
+  ).trim();
+  if (command.length > MAX_COMMAND_LENGTH) {
+    throw new Error(ERROR_MESSAGES.tools.commandTooLong(MAX_COMMAND_LENGTH));
+  }
+  return { command };
 }
 
 function isSafe(command: string): boolean {
   if (/[;&|`$<>\n\r]/.test(command) || /\$\(|\\/.test(command)) return false;
-  const [program, subcommand] = command.split(/\s+/, 2);
+  const [program, subcommand, ...args] = command.split(/\s+/);
   if (!program || !SAFE_COMMANDS.has(program)) return false;
-  return (
-    program !== "git" ||
-    ["status", "diff", "log", "show"].includes(subcommand ?? "")
-  );
+  if (program !== "git") return true;
+  return subcommand === "status" && args.length === 0;
 }
 
 /** Read the fields Node's child_process errors expose, without trusting them. */
@@ -80,13 +84,16 @@ function readExecFailure(error: unknown): ExecFailure {
 
 export const bash = defineTool({
   name: "bash",
-  description: `Run a shell command in the working directory. Commands outside the automatic allowlist are denied; this tool does not request approval.\nWHEN TO USE: Running simple read-only inspection commands such as ls, pwd, find, head, tail, wc, which, or git status/diff/log/show.\nWHEN NOT TO USE: Reading a file (use read); searching file contents (use grep); writing files, installing packages, changing system state, or executing commands that need approval.\nARGUMENTS:\n- command (string, required): One simple command invocation. Shell chaining, pipes, redirection, substitutions, and newlines are blocked.\nThe automatic allowlist is intentionally restrictive; denied commands return an error rather than being executed.`,
+  description: `Run one shell command in the working directory. Read-only inspection commands on the automatic allowlist run directly; every other command requires explicit human approval before execution.\nWHEN TO USE: Running simple read-only inspection commands such as ls, pwd, head, tail, wc, which, or git status. Ask before any other command.\nWHEN NOT TO USE: Reading a file (use read) or searching file contents (use grep).\nARGUMENTS:\n- command (string, required): Exact command to execute; limited to ${MAX_COMMAND_LENGTH} characters. The human approval prompt displays the command verbatim.`,
   parameters,
   parse,
+  approval: ({ command }) => isSafe(command)
+    ? undefined
+    : {
+        display: `Execute command ${JSON.stringify(command)}`,
+        reason: "This command is outside the automatic read-only allowlist.",
+      },
   async execute({ command }, { cwd, signal }) {
-    if (!isSafe(command)) {
-      throw new ToolExecutionError(ERROR_MESSAGES.tools.commandRequiresApproval);
-    }
     if (signal.aborted) throw new ToolCancelledError();
     try {
       const { stdout, stderr } = await run(command, {

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bash } from "../src/tools/builtin/bash";
 import { clockTool } from "../src/tools/builtin/clock";
+import { deleteFile } from "../src/tools/builtin/delete";
 import { grep } from "../src/tools/builtin/grep";
 import { read } from "../src/tools/builtin/read";
 import { executeTool } from "../src/tools/executor";
@@ -12,7 +14,7 @@ import { MAX_TOOL_FILE_BYTES } from "../src/tools/file-access";
 import { ToolExecutionErrorKind } from "../src/types";
 import { asToolCallId } from "../src/types/ids";
 
-const catalog = new ToolRegistry([clockTool, grep, read]);
+const catalog = new ToolRegistry([clockTool, grep, read, deleteFile, bash]);
 const cwd = process.cwd();
 const signal = new AbortController().signal;
 let nextCallId = 0;
@@ -59,6 +61,8 @@ describe("tool argument validation", () => {
     expect(() => read.parse({ path: "  " })).toThrow();
     expect(() => read.parse({ path: "src", offset: 0 })).toThrow();
     expect(() => read.parse({ path: "src", limit: 1.5 })).toThrow();
+    expect(() => deleteFile.parse({})).toThrow();
+    expect(() => deleteFile.parse({ path: "  " })).toThrow();
   });
 });
 
@@ -82,6 +86,118 @@ describe("tool execution", () => {
 
     expect(result.isError).toBe(true);
     expect(result.errorKind).toBe(ToolExecutionErrorKind.InvalidArguments);
+  });
+
+  test("requires human approval before deleting a file", async () => {
+    await withTempDirectory(async (directory) => {
+      const target = join(directory, "remove-me.txt");
+      await writeFile(target, "keep unless approved");
+      const result = await executeTool(catalog, {
+        callId: asToolCallId(`test-${++nextCallId}`),
+        name: "delete",
+        arguments: { path: "remove-me.txt" },
+        cwd: directory,
+        signal,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.errorKind).toBe(ToolExecutionErrorKind.ApprovalRequired);
+      await expect(access(target)).resolves.toBeNull();
+    });
+  });
+
+  test("deletes only after explicit approval and exposes the requested action", async () => {
+    await withTempDirectory(async (directory) => {
+      const target = join(directory, "remove-me.txt");
+      await writeFile(target, "delete me");
+      let request: unknown;
+      const result = await executeTool(catalog, {
+        callId: asToolCallId(`test-${++nextCallId}`),
+        name: "delete",
+        arguments: { path: "remove-me.txt" },
+        cwd: directory,
+        signal,
+        approvalProvider: {
+          request: async (approval) => {
+            request = approval;
+            return { kind: "approved" };
+          },
+        },
+      });
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toContain("remove-me.txt");
+      expect(request).toMatchObject({
+        toolName: "delete",
+        display: 'Delete file "remove-me.txt"',
+        reason: "File deletion is destructive and cannot be undone.",
+      });
+      await expect(access(target)).rejects.toThrow();
+    });
+  });
+
+  test("does not delete after a human declines", async () => {
+    await withTempDirectory(async (directory) => {
+      const target = join(directory, "keep.txt");
+      await writeFile(target, "keep me");
+      const result = await executeTool(catalog, {
+        callId: asToolCallId(`test-${++nextCallId}`),
+        name: "delete",
+        arguments: { path: "keep.txt" },
+        cwd: directory,
+        signal,
+        approvalProvider: {
+          request: async () => ({ kind: "declined", reason: "not now" }),
+        },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.errorKind).toBe(ToolExecutionErrorKind.ApprovalDeclined);
+      expect(result.content).toContain("not now");
+      await expect(access(target)).resolves.toBeNull();
+    });
+  });
+
+  test("cannot delete a path outside the working directory, even after approval", async () => {
+    await withTempDirectory(async (root) => {
+      const directory = join(root, "workspace");
+      const outside = join(root, "outside.txt");
+      await mkdir(directory);
+      await writeFile(outside, "protected");
+      const result = await executeTool(catalog, {
+        callId: asToolCallId(`test-${++nextCallId}`),
+        name: "delete",
+        arguments: { path: "../outside.txt" },
+        cwd: directory,
+        signal,
+        approvalProvider: { request: async () => ({ kind: "approved" }) },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("Path must stay inside the working directory");
+      await expect(access(outside)).resolves.toBeNull();
+    });
+  });
+
+  test("escalates restricted shell commands before executing them", async () => {
+    let approvalCalls = 0;
+    const result = await executeTool(catalog, {
+      callId: asToolCallId(`test-${++nextCallId}`),
+      name: "bash",
+      arguments: { command: "printf approval-required" },
+      cwd,
+      signal,
+      approvalProvider: {
+        request: async (approval) => {
+          approvalCalls += 1;
+          expect(approval.display).toContain("printf approval-required");
+          return { kind: "declined" };
+        },
+      },
+    });
+
+    expect(approvalCalls).toBe(1);
+    expect(result.errorKind).toBe(ToolExecutionErrorKind.ApprovalDeclined);
   });
 
   test("rejects invalid nested parameter schemas", () => {

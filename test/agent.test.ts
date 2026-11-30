@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Agent } from "../src/agent/agent";
 import { ERROR_MESSAGES } from "../src/errors";
 import { clockTool } from "../src/tools/builtin/clock";
+import { defineTool } from "../src/tools/define-tool";
 import { ToolRegistry } from "../src/tools/registry";
 import {
   AgentErrorStage,
@@ -111,6 +112,59 @@ describe("Agent", () => {
       AgentEventType.ModelResponse,
       AgentEventType.Stop,
     ]);
+  });
+
+  test("emits approval lifecycle events around restricted tool execution", async () => {
+    let executions = 0;
+    const restricted = defineTool({
+      name: "restricted",
+      description: "Requires a human decision.",
+      parameters: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      } as const,
+      parse: () => ({}),
+      approval: () => ({
+        display: "Perform restricted action",
+        reason: "This action needs a human decision.",
+      }),
+      execute: () => {
+        executions += 1;
+        return "performed";
+      },
+      render: (_args, result) => result,
+    });
+    const events: AgentEventType[] = [];
+    const agent = new Agent({
+      model: sequenceModel([
+        {
+          text: "",
+          toolCalls: [
+            { id: asToolCallId("call-approval"), name: "restricted", arguments: {} },
+          ],
+        },
+        { text: "done", toolCalls: [] },
+      ]),
+      instructions: "test",
+      tools: new ToolRegistry([restricted]),
+      context,
+      cwd,
+      approvalProvider: {
+        request: async (approval) => {
+          expect(approval.toolName).toBe("restricted");
+          return { kind: "approved" };
+        },
+      },
+      onEvent: (event) => { events.push(event.type); },
+    });
+
+    const result = await agent.run("run it");
+
+    expect(result.status).toBe(AgentStatus.Completed);
+    expect(executions).toBe(1);
+    expect(events).toContain(AgentEventType.ToolApprovalRequested);
+    expect(events).toContain(AgentEventType.ToolApprovalResolved);
   });
 
   test("feeds tool failures back to the model", async () => {

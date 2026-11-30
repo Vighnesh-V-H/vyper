@@ -95,6 +95,60 @@ describe("chatReducer", () => {
     });
   });
 
+  test("shows restricted calls as pending until the human decides", () => {
+    let state = chatReducer(createInitialChatState(), {
+      type: "prompt",
+      text: "remove this file",
+    });
+    state = apply(
+      state,
+      {
+        type: AgentEventType.ToolStart,
+        step: 1,
+        callId: CALL_ID,
+        name: "delete",
+      },
+      {
+        type: AgentEventType.ToolApprovalRequested,
+        step: 1,
+        approval: {
+          callId: CALL_ID,
+          toolName: "delete",
+          display: 'Delete file "build.log"',
+          reason: "File deletion is destructive.",
+        },
+      },
+    );
+
+    expect(state.pendingApprovals).toHaveLength(1);
+    expect(state.items.find((item) => item.kind === "tool")).toMatchObject({
+      status: "awaiting-approval",
+      detail: expect.stringContaining("Delete file"),
+    });
+    expect(describePhase(state)).toEqual({
+      label: "approval delete",
+      tone: "warning",
+    });
+
+    state = apply(state, {
+      type: AgentEventType.ToolApprovalResolved,
+      step: 1,
+      approval: {
+        callId: CALL_ID,
+        toolName: "delete",
+        display: 'Delete file "build.log"',
+        reason: "File deletion is destructive.",
+      },
+      outcome: { kind: "approved" },
+    });
+
+    expect(state.pendingApprovals).toHaveLength(0);
+    expect(state.items.find((item) => item.kind === "tool")).toMatchObject({
+      status: "running",
+      detail: expect.stringContaining("Approved"),
+    });
+  });
+
   test("sanitizes failed tool output and deduplicates the error notice", () => {
     let state = chatReducer(createInitialChatState(), {
       type: "prompt",

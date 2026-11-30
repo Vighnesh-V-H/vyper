@@ -15,6 +15,7 @@ export {
 export { defineTool } from "./define-tool";
 export type { DefinedTool, DefineToolOptions } from "./define-tool";
 export { read } from "./builtin/read";
+export { deleteFile } from "./builtin/delete";
 export { grep } from "./builtin/grep";
 export { bash } from "./builtin/bash";
 
@@ -32,6 +33,10 @@ export type {
   JsonStringSchema,
   JsonValue,
   ToolSchema,
+  ToolApprovalOutcome,
+  ToolApprovalPrompt,
+  ToolApprovalProvider,
+  ToolApprovalRequest,
   ToolDefinition,
   ToolCatalog,
   ToolContext,

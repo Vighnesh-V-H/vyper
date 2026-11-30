@@ -16,6 +16,7 @@ import { AgentEventType, AgentStatus } from "./types/agent";
 import type { AgentEvent, AgentResult } from "./types/agent";
 import { asSessionId } from "./types/ids";
 import type { SessionEvent } from "./types/session";
+import type { ToolApprovalProvider } from "./types/tools";
 
 const DEFAULT_MODEL = "gemini-2.5-flash";
 const MAX_STEPS = 12;
@@ -27,6 +28,36 @@ const DEFAULT_SESSION_DIRECTORY = resolve(
 );
 const EXIT_COMMANDS = new Set(["/exit", "/quit"]);
 const RESET_COMMANDS = new Set(["/new", "/clear"]);
+
+function terminalSafe(value: string): string {
+  return value
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ");
+}
+
+const consoleApprovalProvider: ToolApprovalProvider = {
+  async request(approval, options = {}) {
+    if (!process.stdin.isTTY) {
+      return { kind: "declined", reason: "Interactive approval is unavailable." };
+    }
+    console.error(
+      `\nApproval required for ${terminalSafe(approval.toolName)}: ${terminalSafe(approval.display)}\nReason: ${terminalSafe(approval.reason)}`,
+    );
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      const answer = await rl.question("Proceed? [y/N] ", {
+        signal: options.signal,
+      });
+      return answer.trim().toLowerCase() === "y"
+        ? { kind: "approved" }
+        : { kind: "declined" };
+    } catch {
+      return { kind: "declined", reason: "Approval was cancelled." };
+    } finally {
+      rl.close();
+    }
+  },
+};
 
 export async function main(): Promise<void> {
   const apiKeyVariable = "GOOGLE_GENERATIVE_AI_API_KEY";
@@ -41,7 +72,8 @@ export async function main(): Promise<void> {
     "You are a coding assistant working inside the user's repository.",
     "Use the provided tools to inspect files before answering.",
     "Keep answers concise and reference concrete file paths.",
-    "Do not run destructive shell commands.",
+    "Do not use shell commands to delete files; use the delete tool only when the user explicitly requests removal.",
+    "Restricted tool calls pause for human approval. Never bypass or retry a declined action.",
   ].join("\n");
 
   const agent = new Agent({
@@ -51,6 +83,7 @@ export async function main(): Promise<void> {
     context: new FullHistoryContext(),
     cwd: process.cwd(),
     maxSteps: MAX_STEPS,
+    approvalProvider: consoleApprovalProvider,
     onEvent: printEvent,
   });
 
@@ -239,6 +272,11 @@ function printEvent(event: AgentEvent): void {
   switch (event.type) {
     case AgentEventType.ToolStart:
       console.error(`tool: ${event.name}`);
+      break;
+    case AgentEventType.ToolApprovalResolved:
+      console.error(
+        `approval ${event.outcome.kind}: ${event.approval.toolName}`,
+      );
       break;
     case AgentEventType.ToolResult:
       console.error(

@@ -21,6 +21,7 @@ export function ChatScreen(props: ChatScreenProps) {
       <Composer
         value={props.draft}
         running={props.chat.busy}
+        approvalPending={props.chat.state.pendingApprovals.length > 0}
         hasApiKey={props.config.apiKey !== undefined}
         onDraftChange={props.onDraftChange}
         commandSuggestions={props.commandSuggestions}

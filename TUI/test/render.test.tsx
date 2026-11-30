@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { act } from "react";
 import { testRender } from "@opentui/react/test-utils";
 import { App } from "../src/app";
+import { Composer } from "../src/components/transcript";
 import type { ToolCatalog } from "../../src/types/tools";
 import type { TuiConfig } from "../src/types";
 
@@ -33,6 +34,39 @@ function testConfig(): TuiConfig {
 }
 
 describe("App", () => {
+  test("shows and accepts a human approval decision while a run is active", async () => {
+    let submitted = "";
+    const setup = await testRender(
+      <Composer
+        value=""
+        running
+        approvalPending
+        hasApiKey
+        commandSuggestions={[]}
+        selectedCommand={0}
+        onDraftChange={() => {}}
+        onSubmit={(value) => { submitted = value; }}
+      />,
+      { width: 90, height: 8 },
+    );
+
+    try {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("Approval pending");
+      expect(frame).toContain("proceed");
+      expect(frame).toContain("decline");
+
+      await act(async () => {
+        await setup.mockInput.typeText("y");
+        setup.mockInput.pressEnter();
+      });
+      expect(submitted).toBe("y");
+    } finally {
+      setup.renderer.destroy();
+    }
+  });
+
   test("renders the shell and offline state", async () => {
     const setup = await testRender(
       <App config={testConfig()} onExit={() => {}} />,

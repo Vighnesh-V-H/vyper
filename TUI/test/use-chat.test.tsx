@@ -3,10 +3,15 @@ import { createRef, forwardRef, useImperativeHandle } from "react";
 import { act } from "react";
 import { testRender } from "@opentui/react/test-utils";
 import { ChatSession } from "../../src/session/chat";
-import { AgentStatus } from "../../src/types/agent";
+import { AgentEventType, AgentStatus } from "../../src/types/agent";
 import type { AgentResult } from "../../src/types/agent";
 import type { ChatAgent } from "../../src/types/session";
-import type { ToolCatalog } from "../../src/types/tools";
+import { asToolCallId } from "../../src/types/ids";
+import type {
+  ToolApprovalProvider,
+  ToolApprovalRequest,
+  ToolCatalog,
+} from "../../src/types/tools";
 import type { ChatController, ChatOpener } from "../src/chat/use-chat";
 import { useChat } from "../src/chat/use-chat";
 import type { TuiConfig } from "../src/types";
@@ -54,6 +59,74 @@ const Probe = forwardRef<ChatController, ProbeProps>(function Probe(props, ref) 
 });
 
 describe("useChat", () => {
+  test("routes a pending approval to the UI and resolves the tool request", async () => {
+    const approval: ToolApprovalRequest = {
+      callId: asToolCallId("call-approval"),
+      toolName: "delete",
+      display: 'Delete file "build.log"',
+      reason: "File deletion is destructive.",
+    };
+    let provider: ToolApprovalProvider | undefined;
+    const agent: ChatAgent = {
+      async run(_input, options) {
+        options?.onEvent?.({
+          type: AgentEventType.ToolStart,
+          step: 1,
+          callId: approval.callId,
+          name: approval.toolName,
+        });
+        options?.onEvent?.({
+          type: AgentEventType.ToolApprovalRequested,
+          step: 1,
+          approval,
+        });
+        const outcome = await provider?.request(approval, {
+          signal: options?.signal,
+        });
+        if (outcome === undefined) throw new Error("approval provider missing");
+        options?.onEvent?.({
+          type: AgentEventType.ToolApprovalResolved,
+          step: 1,
+          approval,
+          outcome,
+        });
+        return completed("approved");
+      },
+    };
+    const openChat: ChatOpener = async (options) => {
+      provider = options.approvalProvider;
+      return {
+        chat: new ChatSession(agent, { onEvent: options.onEvent }),
+        sessionId: "session-approval",
+      };
+    };
+    const ref = createRef<ChatController>();
+    const setup = await testRender(
+      <Probe ref={ref} config={testConfig()} openChat={openChat} />,
+      { width: 60, height: 8 },
+    );
+
+    try {
+      let sending: Promise<void> | undefined;
+      await act(async () => {
+        sending = ref.current?.send("delete build.log");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(ref.current?.state.pendingApprovals).toHaveLength(1);
+
+      await act(async () => {
+        ref.current?.resolveApproval(true);
+        await sending;
+      });
+      expect(ref.current?.state.pendingApprovals).toHaveLength(0);
+      expect(ref.current?.state.items.find((item) => item.kind === "tool")).toMatchObject({
+        status: "running",
+      });
+    } finally {
+      setup.renderer.destroy();
+    }
+  });
+
   test("an abort while opening prevents the first turn from starting", async () => {
     let runCalls = 0;
     const agent: ChatAgent = {
