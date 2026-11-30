@@ -1,19 +1,52 @@
 import { describe, expect, test } from "bun:test";
-import { read } from "../src/tools/builtin/read";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { clockTool } from "../src/tools/builtin/clock";
+import { grep } from "../src/tools/builtin/grep";
+import { read } from "../src/tools/builtin/read";
 import { executeTool } from "../src/tools/executor";
 import { ToolRegistry } from "../src/tools/registry";
 import { validateToolDefinition } from "../src/tools/validation";
+import { MAX_TOOL_FILE_BYTES } from "../src/tools/file-access";
 import { ToolExecutionErrorKind } from "../src/types";
 import { asToolCallId } from "../src/types/ids";
 
-const catalog = new ToolRegistry([clockTool, read]);
+const catalog = new ToolRegistry([clockTool, grep, read]);
 const cwd = process.cwd();
 const signal = new AbortController().signal;
+let nextCallId = 0;
+
+function runTool(
+  name: string,
+  arguments_: unknown,
+  workingDirectory = cwd,
+) {
+  return executeTool(catalog, {
+    callId: asToolCallId(`test-${++nextCallId}`),
+    name,
+    arguments: arguments_,
+    cwd: workingDirectory,
+    signal,
+  });
+}
+
+async function withTempDirectory(
+  run: (directory: string) => Promise<void>,
+): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "vyper-tools-"));
+  try {
+    await run(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
 
 describe("tool argument validation", () => {
   test("accepts valid read arguments and omits absent optional fields", () => {
-    expect(read.parse({ path: "package.json" })).toEqual({ path: "package.json" });
+    expect(read.parse({ path: "package.json" })).toEqual({
+      path: "package.json",
+    });
     expect(read.parse({ path: "src", offset: 2, limit: 5 })).toEqual({
       path: "src",
       offset: 2,
@@ -31,39 +64,21 @@ describe("tool argument validation", () => {
 
 describe("tool execution", () => {
   test("executes a valid tool", async () => {
-    const result = await executeTool(catalog, {
-      callId: asToolCallId("clock-1"),
-      name: "clock",
-      arguments: {},
-      cwd,
-      signal,
-    });
+    const result = await runTool("clock", {});
 
     expect(result.isError).toBe(false);
     expect(result.content).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   test("reports unknown tools", async () => {
-    const result = await executeTool(catalog, {
-      callId: asToolCallId("missing-1"),
-      name: "missing",
-      arguments: {},
-      cwd,
-      signal,
-    });
+    const result = await runTool("missing", {});
 
     expect(result.isError).toBe(true);
     expect(result.errorKind).toBe(ToolExecutionErrorKind.UnknownTool);
   });
 
   test("reports invalid arguments", async () => {
-    const result = await executeTool(catalog, {
-      callId: asToolCallId("read-1"),
-      name: "read",
-      arguments: {},
-      cwd,
-      signal,
-    });
+    const result = await runTool("read", {});
 
     expect(result.isError).toBe(true);
     expect(result.errorKind).toBe(ToolExecutionErrorKind.InvalidArguments);
@@ -88,16 +103,45 @@ describe("tool execution", () => {
   });
 
   test("rejects paths outside the working directory", async () => {
-    const result = await executeTool(catalog, {
-      callId: asToolCallId("read-2"),
-      name: "read",
-      arguments: { path: "../outside.txt" },
-      cwd,
-      signal,
-    });
+    const result = await runTool("read", { path: "../outside.txt" });
 
     expect(result.isError).toBe(true);
     expect(result.errorKind).toBe(ToolExecutionErrorKind.Execution);
-    expect(result.content).toContain("Path must stay inside the working directory");
+    expect(result.content).toContain(
+      "Path must stay inside the working directory",
+    );
+  });
+
+  test("bounds memory when reading an oversized file", async () => {
+    await withTempDirectory(async (directory) => {
+      await writeFile(
+        join(directory, "large.txt"),
+        Buffer.alloc(MAX_TOOL_FILE_BYTES + 1, 120),
+      );
+      const result = await runTool("read", { path: "large.txt" }, directory);
+
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain(
+        `${MAX_TOOL_FILE_BYTES}-byte read limit`,
+      );
+    });
+  });
+
+  test("keeps grep within its aggregate byte budget", async () => {
+    await withTempDirectory(async (directory) => {
+      await writeFile(
+        join(directory, "large.txt"),
+        `match\n${"x".repeat(MAX_TOOL_FILE_BYTES + 1)}`,
+      );
+      const result = await runTool(
+        "grep",
+        { pattern: "match" },
+        directory,
+      );
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toContain("large.txt:1: match");
+      expect(result.content).toContain("... results limited");
+    });
   });
 });

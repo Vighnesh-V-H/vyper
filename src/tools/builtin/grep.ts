@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import {
   ERROR_MESSAGES,
@@ -11,6 +11,11 @@ import type { JsonObjectSchema, JsonSchemaValue } from "../../types/json-schema"
 import { omitUndefined } from "../../util/omit-undefined";
 import { optionalString, readArguments, requiredString } from "../arguments";
 import { defineTool } from "../define-tool";
+import {
+  MAX_TOOL_FILE_BYTES,
+  readTextFile,
+  resolveWorkingPath,
+} from "../file-access";
 import { assertInsideRoot, isOutsideRoot } from "../path-safety";
 
 const parameters = {
@@ -56,12 +61,12 @@ function parse(input: unknown): GrepArgs {
 
 const ignored = new Set([".git", "node_modules", ".next", "dist", "build"]);
 const MAX_FILES = 2_000;
-const MAX_BYTES = 2_000_000;
+const MAX_BYTES = MAX_TOOL_FILE_BYTES;
 const MAX_MATCHES = 100;
 
 export const grep = defineTool({
   name: "grep",
-  description: `Search text files with a regular expression and return matching paths, line numbers, and lines.\nWHEN TO USE: Finding definitions, references, TODOs, error messages, or other text patterns across a file or directory.\nWHEN NOT TO USE: Reading a known file or a precise range of lines (use read); running shell commands (use bash); searching binary data.\nARGUMENTS:\n- pattern (string, required): JavaScript regular expression used to match each line. Invalid expressions return an error.\n- path (string, optional): File or directory relative to the working directory; defaults to ".".\n- glob (string, optional): Filename filter; supports an exact filename or a simple suffix pattern such as "*.ts".\nSearch excludes .git, node_modules, .next, dist, and build, and limits results for bounded resource use.`,
+  description: `Search text files with a regular expression and return matching paths, line numbers, and lines.\nWHEN TO USE: Finding definitions, references, TODOs, error messages, or other text patterns across a file or directory.\nWHEN NOT TO USE: Reading a known file or a precise range of lines (use read); running shell commands (use bash); searching binary data.\nARGUMENTS:\n- pattern (string, required): JavaScript regular expression used to match each line. Invalid expressions return an error.\n- path (string, optional): File or directory relative to the working directory; defaults to ".".\n- glob (string, optional): Filename filter; supports an exact filename or a simple suffix pattern such as "*.ts".\nSearch excludes .git, node_modules, .next, dist, and build, and scans at most 2 MB across files to bound memory use.`,
   parameters,
   parse,
   async execute({ pattern, path = ".", glob }, { cwd, signal }) {
@@ -75,9 +80,9 @@ export const grep = defineTool({
       );
     }
 
-    const root = await realpath(cwd);
-    const start = resolve(root, path);
-    assertInsideRoot(root, start);
+    const resolved = await resolveWorkingPath(cwd, path);
+    const { root } = resolved;
+    const start = resolved.path;
 
     const matches: Match[] = [];
     let scanned = 0;
@@ -91,8 +96,16 @@ export const grep = defineTool({
     const searchFile = async (file: string): Promise<void> => {
       if (limitReached()) return;
       scanned++;
-      const content = await readFile(file, { encoding: "utf8", signal });
-      bytes += Buffer.byteLength(content);
+      const fileContent = await readTextFile(
+        file,
+        signal,
+        MAX_BYTES - bytes,
+      );
+      bytes += fileContent.bytesRead;
+      const lastLineBreak = fileContent.content.lastIndexOf("\n");
+      const content = fileContent.truncated
+        ? fileContent.content.slice(0, Math.max(0, lastLineBreak))
+        : fileContent.content;
       const lines = content.split(/\r?\n/);
       for (let i = 0; i < lines.length && matches.length < MAX_MATCHES; i++) {
         const line = lines[i];
