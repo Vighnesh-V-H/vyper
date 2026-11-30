@@ -6,7 +6,7 @@ import type {
   ToolApprovalOutcome,
   ToolApprovalRequest,
 } from "../../../src/types/tools";
-import { formatUsage, preview } from "../format";
+import { formatUsage, preview, stripAnsi } from "../format";
 
 export type NoticeTone = "muted" | "success" | "warning" | "danger";
 
@@ -368,7 +368,7 @@ function applyEvent(state: ChatState, event: AgentEvent): ChatState {
       if (state.pendingApprovals.some((item) => item.callId === approval.callId)) {
         return state;
       }
-      const detail = `${preview(approval.display, 3_200)} · ${preview(approval.reason, 240)}`;
+      const detail = `${stripAnsi(approval.display)} · ${preview(approval.reason, 240)}`;
       let found = false;
       const items = state.items.map((item) => {
         if (item.kind !== "tool" || item.callId !== approval.callId) return item;

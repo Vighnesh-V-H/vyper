@@ -149,6 +149,24 @@ describe("chatReducer", () => {
     });
   });
 
+  test("preserves exact whitespace in the action shown for approval", () => {
+    const display = `Execute command ${JSON.stringify("printf 'a  b'")}`;
+    const reason = "Outside the automatic allowlist.";
+    const state = chatReducer(createInitialChatState(), {
+      type: "approval-requested",
+      approval: {
+        callId: CALL_ID,
+        toolName: "bash",
+        display,
+        reason,
+      },
+    });
+
+    expect(state.items.find((item) => item.kind === "tool")).toMatchObject({
+      detail: `${display} · ${reason}`,
+    });
+  });
+
   test("sanitizes failed tool output and deduplicates the error notice", () => {
     let state = chatReducer(createInitialChatState(), {
       type: "prompt",

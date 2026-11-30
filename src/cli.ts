@@ -45,14 +45,32 @@ const consoleApprovalProvider: ToolApprovalProvider = {
     );
     const rl = createInterface({ input: process.stdin, output: process.stderr });
     try {
-      const answer = await rl.question("Proceed? [y/N] ", {
-        signal: options.signal,
+      const answer = await new Promise<string | undefined>((resolve) => {
+        let settled = false;
+        const finish = (value: string | undefined): void => {
+          if (settled) return;
+          settled = true;
+          rl.off("SIGINT", onInterrupt);
+          rl.off("close", onClose);
+          options.signal?.removeEventListener("abort", onAbort);
+          resolve(value);
+        };
+        const onInterrupt = (): void => finish(undefined);
+        const onClose = (): void => finish(undefined);
+        const onAbort = (): void => finish(undefined);
+
+        rl.once("SIGINT", onInterrupt);
+        rl.once("close", onClose);
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+        if (options.signal?.aborted) {
+          onAbort();
+          return;
+        }
+        void rl.question("Proceed? [y/N] ").then(finish, onClose);
       });
-      return answer.trim().toLowerCase() === "y"
+      return answer?.trim().toLowerCase() === "y"
         ? { kind: "approved" }
-        : { kind: "declined" };
-    } catch {
-      return { kind: "declined", reason: "Approval was cancelled." };
+        : { kind: "declined", reason: "Approval was cancelled or declined." };
     } finally {
       rl.close();
     }

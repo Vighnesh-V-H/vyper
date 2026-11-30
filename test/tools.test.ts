@@ -12,6 +12,7 @@ import { ToolRegistry } from "../src/tools/registry";
 import { validateToolDefinition } from "../src/tools/validation";
 import { MAX_TOOL_FILE_BYTES } from "../src/tools/file-access";
 import { ToolExecutionErrorKind } from "../src/types";
+import type { ToolApprovalOutcome } from "../src/types/tools";
 import { asToolCallId } from "../src/types/ids";
 
 const catalog = new ToolRegistry([clockTool, grep, read, deleteFile, bash]);
@@ -198,6 +199,45 @@ describe("tool execution", () => {
 
     expect(approvalCalls).toBe(1);
     expect(result.errorKind).toBe(ToolExecutionErrorKind.ApprovalDeclined);
+  });
+
+  test("cancels a pending approval without executing the tool", async () => {
+    await withTempDirectory(async (directory) => {
+      const target = join(directory, "keep.txt");
+      await writeFile(target, "keep until approval");
+      const controller = new AbortController();
+      let approvalSignal: AbortSignal | undefined;
+      let releaseApproval: ((outcome: ToolApprovalOutcome) => void) | undefined;
+      let notifyApprovalStarted: () => void = () => {};
+      const approvalStarted = new Promise<void>((resolve) => {
+        notifyApprovalStarted = resolve;
+      });
+      const execution = executeTool(catalog, {
+        callId: asToolCallId(`test-${++nextCallId}`),
+        name: "delete",
+        arguments: { path: "keep.txt" },
+        cwd: directory,
+        signal: controller.signal,
+        approvalProvider: {
+          request: (_approval, options) => {
+            approvalSignal = options?.signal;
+            notifyApprovalStarted();
+            return new Promise((resolve) => { releaseApproval = resolve; });
+          },
+        },
+      });
+
+      await approvalStarted;
+      expect(approvalSignal).toBe(controller.signal);
+      controller.abort();
+      const result = await execution;
+
+      expect(result.isError).toBe(true);
+      expect(result.errorKind).toBe(ToolExecutionErrorKind.Cancelled);
+      releaseApproval?.({ kind: "approved" });
+      await Promise.resolve();
+      await expect(access(target)).resolves.toBeNull();
+    });
   });
 
   test("rejects invalid nested parameter schemas", () => {
