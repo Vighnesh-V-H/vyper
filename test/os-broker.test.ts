@@ -46,20 +46,23 @@ describe("Linux sandbox command construction", () => {
     const args = buildSystemdRunArguments(
       sandboxSpec,
       "vyper-sandbox-test.service",
-      "/usr/bin/bwrap",
-      ["--die-with-parent", "--", "printf", "hello"],
+      "/usr/bin/$BWRAP",
+      ["--setenv", "ARG", "literal:$HOME ${API_KEY}", "--", "printf", "${TOKEN}"],
     );
 
     expect(args).toContain("--pipe");
     expect(args).not.toContain("--scope");
     expect(args).toContain("--unit=vyper-sandbox-test.service");
-    expect(args.slice(-6)).toEqual([
+    expect(args).toContain("literal:$$HOME $${API_KEY}");
+    expect(args.slice(-8)).toEqual([
       "--",
-      "/usr/bin/bwrap",
-      "--die-with-parent",
+      "/usr/bin/$$BWRAP",
+      "--setenv",
+      "ARG",
+      "literal:$$HOME $${API_KEY}",
       "--",
       "printf",
-      "hello",
+      "$${TOKEN}",
     ]);
   });
 

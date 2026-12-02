@@ -120,9 +120,14 @@ export function buildSystemdRunArguments(
       ? []
       : [`--property=LimitCPU=${spec.limits.cpuTimeMs}ms`]),
     "--",
-    bubblewrapPath,
-    ...bubblewrapArgs,
+    escapeSystemdCommandArgument(bubblewrapPath),
+    ...bubblewrapArgs.map(escapeSystemdCommandArgument),
   ];
+}
+
+/** systemd expands service argv; `$$` preserves a literal `$` across that boundary. */
+function escapeSystemdCommandArgument(value: string): string {
+  return value.replaceAll("$", () => "$$");
 }
 
 /**
