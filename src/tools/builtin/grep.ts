@@ -9,11 +9,11 @@ import {
 } from "../../errors";
 import type { JsonObjectSchema, JsonSchemaValue } from "../../types/json-schema";
 import { omitUndefined } from "../../util/omit-undefined";
+import { isSensitiveRelativePath } from "../../util/sensitive-path";
 import { optionalString, readArguments, requiredString } from "../arguments";
 import { defineTool } from "../define-tool";
 import {
   MAX_TOOL_FILE_BYTES,
-  isSensitivePath,
   readTextFile,
   resolveWorkingPath,
 } from "../file-access";
@@ -95,7 +95,7 @@ export const grep = defineTool({
       matches.length >= MAX_MATCHES;
 
     const searchFile = async (file: string): Promise<void> => {
-      if (limitReached() || isSensitivePath(file)) return;
+      if (limitReached() || isSensitiveRelativePath(relative(root, file))) return;
       scanned++;
       const fileContent = await readTextFile(
         file,
@@ -122,7 +122,8 @@ export const grep = defineTool({
     const visit = async (pathToVisit: string): Promise<void> => {
       if (signal.aborted || limitReached()) return;
       const statPath = await realpath(pathToVisit);
-      if (isOutsideRoot(root, statPath) || isSensitivePath(statPath)) return;
+      if (isOutsideRoot(root, statPath) ||
+        isSensitiveRelativePath(relative(root, statPath))) return;
       const metadata = await stat(statPath);
       if (metadata.isFile()) {
         await searchFile(statPath);

@@ -10,6 +10,7 @@ import type {
   SandboxExecutionResult,
   SandboxSpec,
 } from "../types/sandbox";
+import { isSensitiveName } from "../util/sensitive-path";
 
 const DEFAULT_BWRAP_PATH = "/usr/bin/bwrap";
 const DEFAULT_SYSTEMD_RUN_PATH = "/usr/bin/systemd-run";
@@ -57,27 +58,6 @@ const NEVER_MOUNT_ROOTS = new Set([
   "/boot",
 ]);
 
-const SENSITIVE_ROOT_NAMES = new Set([
-  ".aws",
-  ".azure",
-  ".config",
-  ".docker",
-  ".gnupg",
-  ".kube",
-  ".ssh",
-  ".env",
-  ".envrc",
-  ".git-credentials",
-  ".gitconfig",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-  "credentials.json",
-  "id_ed25519",
-  "id_rsa",
-  "service-account.json",
-]);
-
 const BLOCKED_ENVIRONMENT_NAME = /(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|AUTH|(?:DATABASE|DB|CONNECTION)(?:_.*)?(?:URL|URI))/i;
 const RESERVED_ENVIRONMENT_NAMES = new Set([
   "HOME",
@@ -119,6 +99,30 @@ export interface OSCommandSandboxBrokerOptions {
   /** Hard cap on captured stdout + stderr, even if a profile asks for more. */
   readonly maxCapturedOutputBytes?: number;
   readonly maxStdinBytes?: number;
+}
+
+export function buildSystemdRunArguments(
+  spec: SandboxSpec,
+  unitName: string,
+  bubblewrapPath: string,
+  bubblewrapArgs: readonly string[],
+): string[] {
+  return [
+    "--user",
+    "--pipe",
+    "--quiet",
+    "--collect",
+    `--unit=${unitName}`,
+    `--property=MemoryMax=${spec.limits.memoryBytes}`,
+    `--property=TasksMax=${spec.limits.processCount}`,
+    `--property=RuntimeMaxSec=${spec.limits.wallTimeMs}ms`,
+    ...(spec.limits.cpuTimeMs === undefined
+      ? []
+      : [`--property=LimitCPU=${spec.limits.cpuTimeMs}ms`]),
+    "--",
+    bubblewrapPath,
+    ...bubblewrapArgs,
+  ];
 }
 
 /**
@@ -207,7 +211,7 @@ export function buildBubblewrapArguments(
 }
 
 /**
- * Linux OS sandbox backed by bubblewrap namespaces and a systemd user scope.
+ * Linux OS sandbox backed by bubblewrap namespaces and a transient systemd service.
  * The systemd cgroup enforces memory/task limits; lack of either prerequisite
  * is a hard failure, never an unsandboxed fallback.
  */
@@ -260,24 +264,13 @@ export class LinuxSandboxBroker implements SandboxBroker {
     const systemMounts = await this.#systemMounts();
     const deniedMounts = await this.#deniedMounts(spec);
     const bubblewrapArgs = buildBubblewrapArguments(spec, command, { systemMounts, deniedMounts });
-    const unitName = `vyper-sandbox-${randomUUID()}`;
-    const systemdArgs = [
-      "--user",
-      "--scope",
-      "--pipe",
-      "--quiet",
-      "--collect",
-      `--unit=${unitName}`,
-      `--property=MemoryMax=${spec.limits.memoryBytes}`,
-      `--property=TasksMax=${spec.limits.processCount}`,
-      `--property=RuntimeMaxSec=${spec.limits.wallTimeMs}ms`,
-      ...(spec.limits.cpuTimeMs === undefined
-        ? []
-        : [`--property=LimitCPU=${spec.limits.cpuTimeMs}ms`]),
-      "--",
+    const unitName = `vyper-sandbox-${randomUUID()}.service`;
+    const systemdArgs = buildSystemdRunArguments(
+      spec,
+      unitName,
       this.#bubblewrapPath,
-      ...bubblewrapArgs,
-    ];
+      bubblewrapArgs,
+    );
     const outerEnvironment = this.#systemdEnvironment();
     const startedAt = Date.now();
     const result = await this.#captureProcess({
@@ -502,7 +495,7 @@ export class LinuxSandboxBroker implements SandboxBroker {
               "kill",
               "--signal=KILL",
               "--kill-whom=all",
-              `${input.unitName}.scope`,
+              input.unitName,
             ], {
               env: input.environment,
               shell: false,
@@ -773,14 +766,6 @@ export async function discoverSensitivePaths(root: string): Promise<string[]> {
 
 function mountDepth(value: string): number {
   return value.split("/").filter(Boolean).length;
-}
-
-function isSensitiveName(value: string): boolean {
-  const name = value.toLowerCase();
-  return SENSITIVE_ROOT_NAMES.has(name) ||
-    name.startsWith(".env.") ||
-    /(?:^|[._-])(?:credentials?|secrets?|passwords?|tokens?|private[-_]?key)(?:[._-]|$)/.test(name) ||
-    /\.(?:pem|p12|pfx|key)$/.test(name);
 }
 
 function backendUnavailable(message: string, cause?: unknown): SandboxFailure {

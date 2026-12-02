@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { SandboxFailure } from "../src/errors";
 import {
   buildBubblewrapArguments,
+  buildSystemdRunArguments,
   createOSSandboxBroker,
   discoverSensitivePaths,
 } from "../src/sandbox/os-broker";
@@ -41,6 +42,27 @@ const command: SandboxCommand = {
 const systemMounts = [{ source: "/usr/bin", target: "/usr/bin" }];
 
 describe("Linux sandbox command construction", () => {
+  test("uses a systemd service with piped output", () => {
+    const args = buildSystemdRunArguments(
+      sandboxSpec,
+      "vyper-sandbox-test.service",
+      "/usr/bin/bwrap",
+      ["--die-with-parent", "--", "printf", "hello"],
+    );
+
+    expect(args).toContain("--pipe");
+    expect(args).not.toContain("--scope");
+    expect(args).toContain("--unit=vyper-sandbox-test.service");
+    expect(args.slice(-6)).toEqual([
+      "--",
+      "/usr/bin/bwrap",
+      "--die-with-parent",
+      "--",
+      "printf",
+      "hello",
+    ]);
+  });
+
   test("uses namespaces, no network, a clean environment, and separate argv", () => {
     const args = buildBubblewrapArguments(sandboxSpec, command, { systemMounts });
 
@@ -123,17 +145,24 @@ describe("Linux sandbox command construction", () => {
     const directory = await mkdtemp(join(tmpdir(), "vyper-sandbox-"));
     try {
       await mkdir(join(directory, ".config", "cloud"), { recursive: true });
+      await mkdir(join(directory, ".git"), { recursive: true });
       await mkdir(join(directory, "services", "api"), { recursive: true });
       await writeFile(join(directory, ".env.local"), "API_KEY=hidden");
+      await writeFile(join(directory, ".git", "config"), "[remote]\nurl=secret\n");
       await writeFile(join(directory, ".config", "cloud", "credentials.json"), "{}");
       await writeFile(join(directory, "services", "api", "private-key.pem"), "key");
       await writeFile(join(directory, "services", "api", "index.ts"), "export {};");
+      await writeFile(join(directory, "services", "api", "tokens.ts"), "export {};");
+      await writeFile(join(directory, "services", "api", "secrets.test.ts"), "export {};");
 
       const sensitive = await discoverSensitivePaths(directory);
       expect(sensitive).toContain(join(directory, ".env.local"));
       expect(sensitive).toContain(join(directory, ".config"));
+      expect(sensitive).toContain(join(directory, ".git"));
       expect(sensitive).toContain(join(directory, "services", "api", "private-key.pem"));
       expect(sensitive).not.toContain(join(directory, "services", "api", "index.ts"));
+      expect(sensitive).not.toContain(join(directory, "services", "api", "tokens.ts"));
+      expect(sensitive).not.toContain(join(directory, "services", "api", "secrets.test.ts"));
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

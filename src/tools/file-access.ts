@@ -1,33 +1,12 @@
 import { createReadStream } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { ERROR_MESSAGES, ToolExecutionError } from "../errors";
+import { isSensitiveRelativePath } from "../util/sensitive-path";
 import { assertInsideRoot } from "./path-safety";
 
 export const MAX_TOOL_FILE_BYTES = 2_000_000;
 const READ_CHUNK_BYTES = 64 * 1024;
-const SENSITIVE_DIRECTORIES = new Set([
-  ".aws",
-  ".azure",
-  ".config",
-  ".docker",
-  ".git",
-  ".gnupg",
-  ".kube",
-  ".ssh",
-]);
-const SENSITIVE_FILES = new Set([
-  ".git-credentials",
-  ".gitconfig",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-  "credentials.json",
-  "id_ed25519",
-  "id_rsa",
-  "service-account.json",
-]);
-
 export interface BoundedTextFile {
   readonly content: string;
   readonly bytesRead: number;
@@ -51,25 +30,10 @@ export async function resolveWorkingPath(
 
   const path = await realpath(requested);
   assertInsideRoot(root, path);
-  if (isSensitivePath(path)) {
+  if (isSensitiveRelativePath(relative(root, path))) {
     throw new ToolExecutionError(ERROR_MESSAGES.tools.sensitivePathBlocked);
   }
   return { root, path };
-}
-
-/** Protect common credential stores for all in-process filesystem tools. */
-export function isSensitivePath(path: string): boolean {
-  const normalized = path.replaceAll("\\", "/").toLowerCase();
-  const segments = normalized.split("/").filter(Boolean);
-  return segments.some((segment) =>
-    SENSITIVE_DIRECTORIES.has(segment) ||
-    segment === ".env" ||
-    segment.startsWith(".env.") ||
-    segment === ".envrc" ||
-    SENSITIVE_FILES.has(segment) ||
-    /(?:^|[._-])(?:credentials?|secrets?|passwords?|tokens?|private[-_]?key)(?:[._-]|$)/.test(segment) ||
-    /\.(?:pem|p12|pfx|key)$/.test(segment)
-  );
 }
 
 /** Read at most maxBytes, with only one stream chunk of transient overhead. */

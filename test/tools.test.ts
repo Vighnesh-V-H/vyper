@@ -112,24 +112,51 @@ describe("tool execution", () => {
     );
   });
 
-  test("blocks reads of credential files and skips them during grep", async () => {
+  test("blocks credential files while preserving source files during grep", async () => {
     await withTempDirectory(async (directory) => {
       await writeFile(join(directory, ".env"), "API_KEY=do-not-return\n");
       await mkdir(join(directory, ".aws"));
+      await mkdir(join(directory, ".git"));
       await writeFile(join(directory, ".aws", "credentials"), "token=also-private\n");
+      await writeFile(join(directory, ".git", "config"), "url=git-secret\n");
       await writeFile(join(directory, "source.ts"), "const ready = true;\n");
+      await writeFile(join(directory, "tokens.ts"), "const ready = true;\n");
+      await writeFile(join(directory, "secrets.test.ts"), "const ready = true;\n");
 
       const directRead = await runTool("read", { path: ".env" }, directory);
       expect(directRead.isError).toBe(true);
       expect(directRead.content).toContain("credential or sensitive configuration");
       const nestedRead = await runTool("read", { path: ".aws/credentials" }, directory);
       expect(nestedRead.isError).toBe(true);
+      const gitRead = await runTool("read", { path: ".git/config" }, directory);
+      expect(gitRead.isError).toBe(true);
+      const sourceRead = await runTool("read", { path: "tokens.ts" }, directory);
+      expect(sourceRead.isError).toBe(false);
 
       const search = await runTool("grep", { pattern: "API_KEY|token|ready" }, directory);
       expect(search.isError).toBe(false);
       expect(search.content).toContain("source.ts:1: const ready = true;");
+      expect(search.content).toContain("tokens.ts:1: const ready = true;");
+      expect(search.content).toContain("secrets.test.ts:1: const ready = true;");
       expect(search.content).not.toContain("do-not-return");
       expect(search.content).not.toContain("also-private");
+      expect(search.content).not.toContain("git-secret");
+    });
+  });
+
+  test("checks sensitive names relative to the project root", async () => {
+    await withTempDirectory(async (directory) => {
+      const projectRoot = join(directory, "tokens", "client");
+      await mkdir(join(projectRoot, "src"), { recursive: true });
+      await writeFile(join(projectRoot, "src", "index.ts"), "export const ready = true;\n");
+
+      const readResult = await runTool("read", { path: "src/index.ts" }, projectRoot);
+      expect(readResult.isError).toBe(false);
+      expect(readResult.content).toContain("export const ready = true;");
+
+      const grepResult = await runTool("grep", { pattern: "ready" }, projectRoot);
+      expect(grepResult.isError).toBe(false);
+      expect(grepResult.content).toContain(`${join("src", "index.ts")}:1: export const ready = true;`);
     });
   });
 
