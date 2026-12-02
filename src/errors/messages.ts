@@ -141,6 +141,7 @@ export const ERROR_MESSAGES = {
     offsetMustBePositiveInteger: "offset must be a positive integer",
     limitMustBePositiveInteger: "limit must be a positive integer",
     pathOutsideWorkingDirectory: "Path must stay inside the working directory",
+    sensitivePathBlocked: "Access to a credential or sensitive configuration path is blocked",
     fileExceedsMaxBytes: (maxBytes: number): string =>
       `File exceeds the ${maxBytes}-byte read limit`,
     patternMustBeString: "pattern must be a string",

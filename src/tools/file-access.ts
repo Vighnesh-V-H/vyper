@@ -1,12 +1,12 @@
 import { createReadStream } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { ERROR_MESSAGES, ToolExecutionError } from "../errors";
+import { isSensitiveRelativePath } from "../util/sensitive-path";
 import { assertInsideRoot } from "./path-safety";
 
 export const MAX_TOOL_FILE_BYTES = 2_000_000;
 const READ_CHUNK_BYTES = 64 * 1024;
-
 export interface BoundedTextFile {
   readonly content: string;
   readonly bytesRead: number;
@@ -30,6 +30,9 @@ export async function resolveWorkingPath(
 
   const path = await realpath(requested);
   assertInsideRoot(root, path);
+  if (isSensitiveRelativePath(relative(root, path))) {
+    throw new ToolExecutionError(ERROR_MESSAGES.tools.sensitivePathBlocked);
+  }
   return { root, path };
 }
 

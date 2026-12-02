@@ -35,7 +35,14 @@ export type { FinishTurnInput, SessionLogOpenOptions } from "./session/log";
 export { SessionRecorder } from "./session/recorder";
 export type { SessionRecorderOptions } from "./session/recorder";
 
-export { SandboxExecutor, hashGrantIntegrity } from "./sandbox";
+export {
+  SandboxExecutor,
+  buildBubblewrapArguments,
+  createOSSandboxBroker,
+  hashGrantIntegrity,
+  LinuxSandboxBroker,
+} from "./sandbox";
+export type { BubblewrapArgumentsOptions, OSCommandSandboxBrokerOptions } from "./sandbox";
 export * from "./schema/sandbox";
 
 export { ToolRegistry } from "./tools/registry";
@@ -55,9 +62,15 @@ export {
 } from "./tools/validation";
 export { defineTool } from "./tools/define-tool";
 export type { DefinedTool, DefineToolOptions } from "./tools/define-tool";
+export { defineSandboxedCommandTool } from "./tools/sandboxed-command";
+export type {
+  DefineSandboxedCommandToolOptions,
+  SandboxCommandPlan,
+} from "./tools/sandboxed-command";
 export { read } from "./tools/builtin/read";
 export { grep } from "./tools/builtin/grep";
-export { bash } from "./tools/builtin/bash";
+export { bash, createBashTool, parseCommandArguments } from "./tools/builtin/bash";
+export type { BashSandboxOptions } from "./tools/builtin/bash";
 
 if (import.meta.main) {
   await main().catch((error: unknown) => {
