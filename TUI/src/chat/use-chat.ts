@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { ChatSession } from "../../../src/session/chat";
+import {
+  listSessions as listSessionSummaries,
+  resolveSessionId,
+} from "../../../src/session/catalog";
+import type { SessionSummary } from "../../../src/session/catalog";
+import type { SessionId } from "../../../src/types/ids";
 import type { TuiConfig } from "../types";
 import {
   describeError,
   openChatSession,
+  resumeChatSession,
   type OpenChatResult,
 } from "./session";
 import {
@@ -13,6 +20,18 @@ import {
 } from "./state";
 
 export type ChatOpener = typeof openChatSession;
+export type ChatResumer = typeof resumeChatSession;
+export type SessionLister = (
+  directory: string,
+) => Promise<readonly SessionSummary[]>;
+export type SessionResolver = (query: string) => Promise<SessionId>;
+
+/** Injectable session discovery/opening seams for tests and alternate apps. */
+export interface ChatDependencies {
+  readonly resumeChat?: ChatResumer;
+  readonly listSessions?: SessionLister;
+  readonly resolveSession?: SessionResolver;
+}
 
 export interface ChatController {
   readonly state: ChatState;
@@ -20,6 +39,13 @@ export interface ChatController {
   send(text: string): Promise<void>;
   abort(): void;
   startNew(): Promise<void>;
+  /** List saved sessions for an empty query, or load one by id/unique prefix. */
+  resume(query: string): Promise<void>;
+  /** Move the arrow-key highlight in the session picker. */
+  moveResumeSelection(delta: number): void;
+  closeResumePicker(): void;
+  /** Load the highlighted session from the picker. */
+  resumeSelected(): Promise<void>;
 }
 
 /**
@@ -30,6 +56,7 @@ export interface ChatController {
 export function useChat(
   config: TuiConfig,
   openChat: ChatOpener = openChatSession,
+  dependencies: ChatDependencies = {},
 ): ChatController {
   const [state, dispatch] = useReducer(
     chatReducer,
@@ -38,10 +65,19 @@ export function useChat(
   );
   const chatRef = useRef<ChatSession | undefined>(undefined);
   const busyRef = useRef(false);
-  /** True only while the first ChatSession is being opened. */
+  /** True only while a ChatSession is being opened or resumed. */
   const openingRef = useRef(false);
   /** A user abort arrived before a session existed to abort directly. */
   const cancelRef = useRef(false);
+
+  const resumeChat = dependencies.resumeChat ?? resumeChatSession;
+  const listSessions =
+    dependencies.listSessions ??
+    ((directory: string) => listSessionSummaries({ directory }));
+  const resolveSession =
+    dependencies.resolveSession ??
+    ((query: string) =>
+      resolveSessionId({ directory: config.sessionDirectory, query }));
 
   useEffect(() => {
     return () => {
@@ -142,11 +178,110 @@ export function useChat(
     }
   }, []);
 
+  const resume = useCallback(
+    async (raw: string): Promise<void> => {
+      if (busyRef.current) return;
+      const query = raw.trim();
+      busyRef.current = true;
+      cancelRef.current = false;
+
+      try {
+        if (query.length === 0) {
+          const sessions = await listSessions(config.sessionDirectory);
+          dispatch({ type: "sessions-listed", sessions });
+          return;
+        }
+
+        if (config.apiKey === undefined) {
+          dispatch({
+            type: "failed",
+            message:
+              "GOOGLE_GENERATIVE_AI_API_KEY is not set. Add it to .env and restart.",
+          });
+          return;
+        }
+
+        dispatch({ type: "resume-started" });
+        openingRef.current = true;
+        try {
+          const sessionId = await resolveSession(query);
+          if (cancelRef.current) {
+            dispatch({ type: "cancelled" });
+            return;
+          }
+
+          const current = chatRef.current;
+          if (current?.sessionId === sessionId) {
+            dispatch({ type: "resume-current", sessionId });
+            return;
+          }
+
+          const opened = await resumeChat({
+            config,
+            sessionId,
+            onEvent: (event) => dispatch({ type: "agent-event", event }),
+          });
+          if (cancelRef.current) {
+            await opened.chat.close().catch(() => {
+              // The cancel is the useful outcome.
+            });
+            dispatch({ type: "cancelled" });
+            return;
+          }
+
+          chatRef.current = opened.chat;
+          if (current !== undefined) {
+            await current.close().catch(() => {
+              // The resumed session is already usable; cleanup is secondary.
+            });
+          }
+          dispatch({
+            type: "resumed",
+            sessionId: opened.sessionId,
+            messages: opened.chat.messages,
+          });
+        } finally {
+          openingRef.current = false;
+        }
+      } catch (error) {
+        if (cancelRef.current) {
+          dispatch({ type: "cancelled" });
+        } else {
+          dispatch({ type: "failed", message: describeError(error) });
+        }
+      } finally {
+        cancelRef.current = false;
+        busyRef.current = false;
+      }
+    },
+    [config, listSessions, resolveSession, resumeChat],
+  );
+
+  const moveResumeSelection = useCallback((delta: number): void => {
+    dispatch({ type: "resume-selection", delta });
+  }, []);
+
+  const closeResumePicker = useCallback((): void => {
+    dispatch({ type: "resume-picker-closed" });
+  }, []);
+
+  const resumeSelected = useCallback(async (): Promise<void> => {
+    const picker = state.resumePicker;
+    if (picker === undefined) return;
+    const session = picker.sessions[picker.selected];
+    if (session === undefined) return;
+    await resume(session.sessionId);
+  }, [resume, state.resumePicker]);
+
   return {
     state,
     busy: state.phase === "running",
     send,
     abort,
     startNew,
+    resume,
+    moveResumeSelection,
+    closeResumePicker,
+    resumeSelected,
   };
 }

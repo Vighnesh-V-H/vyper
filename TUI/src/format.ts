@@ -24,6 +24,13 @@ export function formatDuration(durationMs: number): string {
   return `${(durationMs / 1_000).toFixed(1)}s`;
 }
 
+/** Compact local timestamp for session lists and restored transcripts. */
+export function formatTimestamp(timestamp: number): string {
+  const date = new Date(timestamp);
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function formatTokenCount(tokens: number): string {
   if (tokens < 1_000) return `${tokens}`;
   if (tokens < 1_000_000) {

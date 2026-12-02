@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventLogError } from "../src/errors";
-import { FileEventLog } from "../src/event-log/file";
+import { FileEventLog, readFileEventLog } from "../src/event-log/file";
 import type { EventLogCodec, EventLogRecord } from "../src/types/event-log";
 import { asEventLogStreamId } from "../src/types/ids";
 
@@ -54,6 +54,27 @@ async function withDirectory(
 }
 
 describe("FileEventLog", () => {
+  test("readFileEventLog reads without creating or locking the stream", async () => {
+    await withDirectory(async (directory) => {
+      expect(
+        await readFileEventLog({ directory, streamId, codec }),
+      ).toBeUndefined();
+      expect(await readdir(directory)).toEqual([]);
+
+      const handle = await new FileEventLog<Payload>({
+        directory,
+        codec,
+      }).open(streamId);
+      await handle.append({ value: "one" });
+      await handle.flush();
+      await handle.close();
+
+      const records = await readFileEventLog({ directory, streamId, codec });
+      expect(records?.map((record) => record.event.value)).toEqual(["one"]);
+      expect(await readdir(directory)).toEqual(["stream-1.jsonl"]);
+    });
+  });
+
   test("writes durable JSONL records and reopens with the next sequence", async () => {
     await withDirectory(async (directory) => {
       const log = new FileEventLog<Payload>({ directory, codec });

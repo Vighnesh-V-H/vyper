@@ -1,6 +1,8 @@
+import type { SessionSummary } from "../../../src/session/catalog";
 import { AgentEventType, AgentStatus } from "../../../src/types/agent";
 import type { AgentEvent, AgentResult } from "../../../src/types/agent";
 import type { TokenUsage } from "../../../src/types/context";
+import type { Message } from "../../../src/types/message";
 import { formatUsage, preview } from "../format";
 
 export type NoticeTone = "muted" | "success" | "warning" | "danger";
@@ -43,6 +45,12 @@ export type TranscriptItem =
 
 export type ChatPhase = "idle" | "running" | "ready" | "aborted" | "failed";
 
+/** Keyboard-driven session list shown instead of the composer. */
+export interface ResumePickerState {
+  readonly sessions: readonly SessionSummary[];
+  readonly selected: number;
+}
+
 export interface ChatState {
   readonly items: readonly TranscriptItem[];
   readonly phase: ChatPhase;
@@ -52,6 +60,7 @@ export interface ChatState {
   readonly usage: TokenUsage;
   readonly sessionId: string | undefined;
   readonly error: string | undefined;
+  readonly resumePicker: ResumePickerState | undefined;
   /** Monotonic id source, kept in state so the reducer stays deterministic. */
   readonly nextId: number;
 }
@@ -63,6 +72,19 @@ export type ChatAction =
   | { readonly type: "finished"; readonly result: AgentResult }
   | { readonly type: "cancelled" }
   | { readonly type: "failed"; readonly message: string }
+  | { readonly type: "resume-started" }
+  | {
+      readonly type: "resumed";
+      readonly sessionId: string;
+      readonly messages: readonly Message[];
+    }
+  | { readonly type: "resume-current"; readonly sessionId: string }
+  | {
+      readonly type: "sessions-listed";
+      readonly sessions: readonly SessionSummary[];
+    }
+  | { readonly type: "resume-selection"; readonly delta: number }
+  | { readonly type: "resume-picker-closed" }
   | { readonly type: "reset" };
 
 const EMPTY_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0 };
@@ -77,6 +99,7 @@ export function createInitialChatState(): ChatState {
     usage: EMPTY_USAGE,
     sessionId: undefined,
     error: undefined,
+    resumePicker: undefined,
     nextId: 1,
   };
 }
@@ -125,6 +148,95 @@ function hasNotice(state: ChatState, tone: NoticeTone, text: string): boolean {
   return state.items.some(
     (item) => item.kind === "notice" && item.tone === tone && item.text === text,
   );
+}
+
+export interface TranscriptHistory {
+  readonly items: readonly TranscriptItem[];
+  readonly nextId: number;
+}
+
+/**
+ * Convert committed conversation messages into transcript rows. Tool results
+ * are paired with the assistant tool call that produced them, so restored
+ * sessions read like the live transcript without replaying the event log.
+ */
+export function transcriptFromMessages(
+  messages: readonly Message[],
+): TranscriptHistory {
+  const results = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role === "tool") {
+      results.set(message.toolCallId, message.content);
+    }
+  }
+
+  const usedResults = new Set<string>();
+  const items: TranscriptItem[] = [];
+  let nextId = 1;
+
+  const addTool = (callId: string, name: string): void => {
+    const result = results.get(callId);
+    if (result !== undefined) usedResults.add(callId);
+    const detail =
+      result === undefined ? "no recorded result" : preview(result, 180);
+    items.push({
+      id: `tool-${nextId}`,
+      kind: "tool",
+      callId,
+      name,
+      status: result === undefined ? "error" : "ok",
+      ...(detail.length === 0 ? {} : { detail }),
+    });
+    nextId += 1;
+  };
+
+  for (const message of messages) {
+    switch (message.role) {
+      case "system":
+        items.push({
+          id: `notice-${nextId}`,
+          kind: "notice",
+          tone: "muted",
+          text: message.content,
+        });
+        nextId += 1;
+        break;
+
+      case "user":
+        items.push({
+          id: `user-${nextId}`,
+          kind: "user",
+          text: message.content,
+        });
+        nextId += 1;
+        break;
+
+      case "assistant": {
+        const text = message.content ?? "";
+        if (text.trim().length > 0) {
+          items.push({
+            id: `assistant-${nextId}`,
+            kind: "assistant",
+            text,
+            partial: false,
+          });
+          nextId += 1;
+        }
+        for (const call of message.toolCalls ?? []) {
+          addTool(call.id, call.name);
+        }
+        break;
+      }
+
+      case "tool":
+        if (!usedResults.has(message.toolCallId)) {
+          addTool(message.toolCallId, "tool");
+        }
+        break;
+    }
+  }
+
+  return { items, nextId };
 }
 
 function applyToolResult(
@@ -238,6 +350,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         activeTool: undefined,
         tokensEstimated: undefined,
         error: undefined,
+        resumePicker: undefined,
         items: [
           ...state.items,
           {
@@ -252,9 +365,78 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "session-opened":
       return { ...state, sessionId: action.sessionId };
 
+    case "resume-started":
+      return {
+        ...state,
+        phase: "running",
+        step: 0,
+        activeTool: undefined,
+        tokensEstimated: undefined,
+        error: undefined,
+        resumePicker: undefined,
+      };
+
+    case "resumed": {
+      const history = transcriptFromMessages(action.messages);
+      const base: ChatState = {
+        ...createInitialChatState(),
+        sessionId: action.sessionId,
+        items: history.items,
+        nextId: history.nextId,
+        phase: "ready",
+      };
+      const count = action.messages.length;
+      return notice(
+        base,
+        "success",
+        `resumed session ${action.sessionId} · ${count} message${count === 1 ? "" : "s"}`,
+      );
+    }
+
+    case "resume-current":
+      return notice(
+        {
+          ...state,
+          phase: "ready",
+          error: undefined,
+          resumePicker: undefined,
+        },
+        "muted",
+        `session ${action.sessionId} is already open`,
+      );
+
+    case "sessions-listed":
+      return {
+        ...state,
+        phase: "ready",
+        error: undefined,
+        resumePicker: { sessions: action.sessions, selected: 0 },
+      };
+
+    case "resume-selection": {
+      const picker = state.resumePicker;
+      if (picker === undefined || picker.sessions.length === 0) return state;
+      const count = picker.sessions.length;
+      const selected =
+        (picker.selected + action.delta + count) % count;
+      return {
+        ...state,
+        resumePicker: { ...picker, selected },
+      };
+    }
+
+    case "resume-picker-closed":
+      return { ...state, resumePicker: undefined };
+
     case "cancelled":
       return notice(
-        { ...state, phase: "aborted", activeTool: undefined, error: undefined },
+        {
+          ...state,
+          phase: "aborted",
+          activeTool: undefined,
+          error: undefined,
+          resumePicker: undefined,
+        },
         "warning",
         "cancelled before the turn started",
       );
@@ -266,6 +448,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           phase: "failed",
           activeTool: undefined,
           error: action.message,
+          resumePicker: undefined,
         },
         "danger",
         preview(action.message, 320),

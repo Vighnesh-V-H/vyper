@@ -69,9 +69,11 @@ describe("App", () => {
       let frame = setup.captureCharFrame();
       expect(frame).toContain("/new");
       expect(frame).toContain("/clear");
+      expect(frame).toContain("/resume");
       expect(frame).toContain("/exit");
       expect(frame).toContain("/quit");
 
+      await act(() => setup.mockInput.pressArrow("down"));
       await act(() => setup.mockInput.pressArrow("down"));
       await act(() => setup.mockInput.pressArrow("down"));
       await act(() => setup.mockInput.pressTab());
@@ -96,6 +98,7 @@ describe("App", () => {
 
     try {
       await act(async () => setup.mockInput.typeText("/"));
+      await act(() => setup.mockInput.pressArrow("down"));
       await act(() => setup.mockInput.pressArrow("down"));
       await act(() => setup.mockInput.pressArrow("down"));
       await act(() => setup.mockInput.pressEnter());

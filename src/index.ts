@@ -13,8 +13,11 @@ export type {
 } from "./agent/events";
 export { validateModelResponse } from "./agent/model-response";
 
-export { FileEventLog } from "./event-log/file";
-export type { FileEventLogOptions } from "./event-log/file";
+export { FileEventLog, readFileEventLog } from "./event-log/file";
+export type {
+  FileEventLogOptions,
+  ReadFileEventLogOptions,
+} from "./event-log/file";
 export { MemoryEventLog } from "./event-log/memory";
 export type { MemoryEventLogOptions } from "./event-log/memory";
 
@@ -25,6 +28,17 @@ export {
   readJsonValue,
   SessionEventCodec,
 } from "./session/codec";
+export {
+  listSessions,
+  resolveSessionId,
+  sessionExists,
+} from "./session/catalog";
+export type {
+  ResolveSessionOptions,
+  SessionCatalogOptions,
+  SessionExistsOptions,
+  SessionSummary,
+} from "./session/catalog";
 export { ChatSession } from "./session/chat";
 export type {
   ChatSessionOpenOptions,
