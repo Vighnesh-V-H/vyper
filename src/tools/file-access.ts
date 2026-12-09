@@ -22,6 +22,48 @@ import { assertInsideRoot } from "./path-safety";
 
 export const MAX_TOOL_FILE_BYTES = 2_000_000;
 const READ_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * Process-local tails for per-file read-modify-write operations. Tools may run
+ * concurrently, so two edits to the same file would otherwise read the same
+ * original content and let the last writer silently discard the other change.
+ */
+const fileOperationTails = new Map<string, Promise<void>>();
+
+function fileLockKey(path: string): string {
+  return process.platform === "win32" || process.platform === "darwin"
+    ? path.toLowerCase()
+    : path;
+}
+
+/**
+ * Serialize operations on one canonical file path. The key should be a
+ * resolved path so alternate spellings of the same file share a lock.
+ */
+export async function withFileLock<T>(
+  path: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const key = fileLockKey(path);
+  const previous = fileOperationTails.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  fileOperationTails.set(key, tail);
+
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (fileOperationTails.get(key) === tail) {
+      fileOperationTails.delete(key);
+    }
+  }
+}
+
 export interface BoundedTextFile {
   readonly content: string;
   readonly bytesRead: number;
@@ -164,8 +206,10 @@ export async function resolveWritablePath(
 
 /**
  * Write text through a temporary file in the same directory, then rename it
- * into place. The rename keeps readers from observing a partially written file
- * and preserves the existing permission bits when the target already exists.
+ * into place. The temporary file is created owner-only before content is
+ * written, so private targets are never briefly exposed under a weaker mode.
+ * The rename keeps readers from observing partial content and preserves the
+ * target's existing permission bits.
  */
 export async function writeTextFile(
   path: string,
@@ -180,13 +224,19 @@ export async function writeTextFile(
   } catch (error) {
     if (!isMissingFile(error)) throw error;
   }
+  // A new file should look like a normal write: 0666 filtered by the umask.
+  const intendedMode = mode ?? (0o666 & ~process.umask());
 
   const directory = dirname(path);
   const temporary = join(directory, `.vyper-write-${randomUUID()}.tmp`);
   try {
-    await writeFile(temporary, content, { encoding: "utf8", flag: "wx" });
-    if (mode !== undefined) await chmod(temporary, mode);
+    await writeFile(temporary, content, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
     if (signal.aborted) throw new ToolCancelledError();
+    if (intendedMode !== 0o600) await chmod(temporary, intendedMode);
     await rename(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => {});

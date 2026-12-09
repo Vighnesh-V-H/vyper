@@ -13,6 +13,7 @@ import { defineTool } from "../define-tool";
 import {
   MAX_TOOL_FILE_BYTES,
   resolveWritablePath,
+  withFileLock,
   writeTextFile,
 } from "../file-access";
 
@@ -68,7 +69,10 @@ export const write = defineTool({
   async execute({ path, content }, { cwd, signal }) {
     if (signal.aborted) throw new ToolCancelledError();
     const resolved = await resolveWritablePath(cwd, path);
-    const bytes = await writeTextFile(resolved.path, content, signal);
+    const bytes = await withFileLock(
+      resolved.path,
+      () => writeTextFile(resolved.path, content, signal),
+    );
     return { path, bytes, created: !resolved.exists };
   },
   render: (_args, result) =>

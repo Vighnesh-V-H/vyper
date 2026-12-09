@@ -16,6 +16,7 @@ import {
   MAX_TOOL_FILE_BYTES,
   readTextFile,
   resolveWritablePath,
+  withFileLock,
   writeTextFile,
 } from "../file-access";
 
@@ -111,43 +112,54 @@ export const edit = defineTool({
   async execute({ path, oldString, newString, replaceAll = false }, { cwd, signal }) {
     if (signal.aborted) throw new ToolCancelledError();
     const resolved = await resolveWritablePath(cwd, path, { mustExist: true });
-    const file = await readTextFile(
-      resolved.path,
-      signal,
-      MAX_TOOL_FILE_BYTES,
-    );
-    if (file.truncated) {
-      throw new ToolExecutionError(
-        ERROR_MESSAGES.tools.fileExceedsMaxBytes(MAX_TOOL_FILE_BYTES),
-      );
-    }
 
-    const occurrences = countOccurrences(file.content, oldString);
-    if (occurrences === 0) {
-      throw new ToolExecutionError(ERROR_MESSAGES.tools.editOldStringNotFound);
-    }
-    if (occurrences > 1 && !replaceAll) {
-      throw new ToolExecutionError(
-        ERROR_MESSAGES.tools.editOldStringNotUnique(occurrences),
+    return withFileLock(resolved.path, async () => {
+      const file = await readTextFile(
+        resolved.path,
+        signal,
+        MAX_TOOL_FILE_BYTES,
       );
-    }
+      if (file.truncated) {
+        throw new ToolExecutionError(
+          ERROR_MESSAGES.tools.fileExceedsMaxBytes(MAX_TOOL_FILE_BYTES),
+        );
+      }
 
-    const updated = replaceAll
-      ? file.content.split(oldString).join(newString)
-      : replaceOnce(file.content, oldString, newString);
-    const bytes = Buffer.byteLength(updated, "utf8");
-    if (bytes > MAX_TOOL_FILE_BYTES) {
-      throw new ToolExecutionError(
-        ERROR_MESSAGES.tools.editedFileExceedsMaxBytes(MAX_TOOL_FILE_BYTES),
-      );
-    }
+      const occurrences = countOccurrences(file.content, oldString);
+      if (occurrences === 0) {
+        throw new ToolExecutionError(ERROR_MESSAGES.tools.editOldStringNotFound);
+      }
+      if (occurrences > 1 && !replaceAll) {
+        throw new ToolExecutionError(
+          ERROR_MESSAGES.tools.editOldStringNotUnique(occurrences),
+        );
+      }
 
-    await writeTextFile(resolved.path, updated, signal);
-    return {
-      path,
-      replacements: replaceAll ? occurrences : 1,
-      bytes,
-    };
+      const replacements = replaceAll ? occurrences : 1;
+      const contentBytes = Buffer.byteLength(file.content, "utf8");
+      const oldBytes = Buffer.byteLength(oldString, "utf8");
+      const newBytes = Buffer.byteLength(newString, "utf8");
+      const expectedBytes =
+        contentBytes + replacements * (newBytes - oldBytes);
+      if (expectedBytes > MAX_TOOL_FILE_BYTES) {
+        throw new ToolExecutionError(
+          ERROR_MESSAGES.tools.editedFileExceedsMaxBytes(MAX_TOOL_FILE_BYTES),
+        );
+      }
+
+      const updated = replaceAll
+        ? file.content.split(oldString).join(newString)
+        : replaceOnce(file.content, oldString, newString);
+      const bytes = Buffer.byteLength(updated, "utf8");
+      if (bytes > MAX_TOOL_FILE_BYTES) {
+        throw new ToolExecutionError(
+          ERROR_MESSAGES.tools.editedFileExceedsMaxBytes(MAX_TOOL_FILE_BYTES),
+        );
+      }
+
+      await writeTextFile(resolved.path, updated, signal);
+      return { path, replacements, bytes };
+    });
   },
   render: (_args, result) =>
     `Edited file ${JSON.stringify(result.path)} (${result.replacements} replacement${result.replacements === 1 ? "" : "s"}, ${result.bytes} bytes)`,

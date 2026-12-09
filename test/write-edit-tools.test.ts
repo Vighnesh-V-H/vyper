@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -13,7 +14,8 @@ import { join } from "node:path";
 import { discoverTools } from "../src/tools/discovery";
 import { edit } from "../src/tools/builtin/edit";
 import { write } from "../src/tools/builtin/write";
-import { executeTool } from "../src/tools/executor";
+import { executeTool, ToolExecutionEngine } from "../src/tools/executor";
+import { withFileLock } from "../src/tools/file-access";
 import { ToolRegistry } from "../src/tools/registry";
 import { ToolExecutionErrorKind } from "../src/types";
 import { asToolCallId } from "../src/types/ids";
@@ -325,6 +327,131 @@ describe("edit tool", () => {
 
       expect(result.isError).toBe(false);
       expect(await readFile(target, "utf8")).toBe("c\r\nb\r\n");
+    });
+  });
+
+  test("rejects an oversized replaceAll result before building it", async () => {
+    await withTempDirectory(async (directory) => {
+      const target = join(directory, "large.txt");
+      const content = "x".repeat(1_000_000);
+      await writeFile(target, content);
+      const result = await runTool(
+        "edit",
+        {
+          path: "large.txt",
+          oldString: "x",
+          newString: "y".repeat(10),
+          replaceAll: true,
+        },
+        directory,
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("would exceed");
+      expect(await readFile(target, "utf8")).toBe(content);
+    });
+  });
+});
+
+describe("file permissions", () => {
+  test.skipIf(process.platform === "win32")(
+    "preserves private mode when overwriting and editing",
+    async () => {
+      await withTempDirectory(async (directory) => {
+        const target = join(directory, "private.txt");
+        await writeFile(target, "secret", { mode: 0o600 });
+
+        const written = await runTool(
+          "write",
+          { path: "private.txt", content: "updated" },
+          directory,
+        );
+        expect(written.isError).toBe(false);
+        expect((await stat(target)).mode & 0o777).toBe(0o600);
+
+        const edited = await runTool(
+          "edit",
+          {
+            path: "private.txt",
+            oldString: "updated",
+            newString: "edited",
+          },
+          directory,
+        );
+        expect(edited.isError).toBe(false);
+        expect((await stat(target)).mode & 0o777).toBe(0o600);
+      });
+    },
+  );
+});
+
+describe("concurrency", () => {
+  test("serializes operations for the same path", async () => {
+    const events: string[] = [];
+    let releaseFirst!: () => void;
+    let notifyFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      notifyFirstStarted = resolve;
+    });
+
+    const first = withFileLock("lock-target", async () => {
+      events.push("first:start");
+      notifyFirstStarted();
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      events.push("first:end");
+    });
+    await firstStarted;
+
+    const second = withFileLock("lock-target", async () => {
+      events.push("second:start");
+    });
+    await Promise.resolve();
+    expect(events).toEqual(["first:start"]);
+
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(events).toEqual(["first:start", "first:end", "second:start"]);
+  });
+
+  test("serializes concurrent edits to the same file", async () => {
+    await withTempDirectory(async (directory) => {
+      const target = join(directory, "file.txt");
+      const engine = new ToolExecutionEngine(catalog, {
+        concurrency: 2,
+        approvalProvider: approve,
+      });
+
+      for (let iteration = 0; iteration < 5; iteration++) {
+        await writeFile(target, "left right");
+        const results = await engine.executeMany(
+          [
+            {
+              callId: asToolCallId(`concurrent-${iteration}-left`),
+              name: "edit",
+              arguments: {
+                path: "file.txt",
+                oldString: "left",
+                newString: "LEFT",
+              },
+            },
+            {
+              callId: asToolCallId(`concurrent-${iteration}-right`),
+              name: "edit",
+              arguments: {
+                path: "file.txt",
+                oldString: "right",
+                newString: "RIGHT",
+              },
+            },
+          ],
+          { cwd: directory, signal },
+        );
+
+        expect(results.every((result) => !result.isError)).toBe(true);
+        expect(await readFile(target, "utf8")).toBe("LEFT RIGHT");
+      }
     });
   });
 });
