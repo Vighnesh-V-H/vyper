@@ -31,9 +31,9 @@ import type { Message } from "../types/message";
 import type { ModelResponse } from "../types/model";
 import { ToolExecutionErrorKind } from "../types/tools";
 import type { ToolExecutionResult } from "../types/tools";
+import { isRecord } from "../util/is-record";
 import { omitUndefined } from "../util/omit-undefined";
-
-const MAX_ERROR_CAUSE_DEPTH = 8;
+import { MAX_ERROR_CAUSE_DEPTH } from "./constants";
 
 function invalid(label: string, expected: string): never {
   throw new EventLogError(
@@ -42,10 +42,8 @@ function invalid(label: string, expected: string): never {
 }
 
 function expectRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    invalid(label, "must be an object");
-  }
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) invalid(label, "must be an object");
+  return value;
 }
 
 function expectString(value: unknown, label: string): string {

@@ -22,9 +22,8 @@ import { SessionEventType } from "../types/session";
 import type { ToolExecutionResult } from "../types/tools";
 import { omitUndefined } from "../util/omit-undefined";
 import { persistedModelResponse } from "./codec";
+import { MAX_ERROR_CAUSE_DEPTH } from "./constants";
 import type { SessionLog } from "./log";
-
-const MAX_ERROR_CAUSE_DEPTH = 8;
 
 export interface SessionRecorderOptions {
   readonly log: SessionLog;
