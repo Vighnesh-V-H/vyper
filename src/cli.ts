@@ -17,9 +17,13 @@ import type { AgentEvent, AgentResult } from "./types/agent";
 import { asSessionId } from "./types/ids";
 import type { SessionEvent } from "./types/session";
 import type { ToolApprovalProvider } from "./types/tools";
+import {
+  DEFAULT_INSTRUCTIONS,
+  DEFAULT_MODEL,
+  DEFAULT_STEPS,
+  PROVIDER_API_KEY_VARIABLE,
+} from "./app-defaults";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
-const MAX_STEPS = 12;
 const DEFAULT_SESSION_DIRECTORY = resolve(
   homedir(),
   ".vyper",
@@ -38,7 +42,10 @@ function terminalSafe(value: string): string {
 const consoleApprovalProvider: ToolApprovalProvider = {
   async request(approval, options = {}) {
     if (!process.stdin.isTTY) {
-      return { kind: "declined", reason: "Interactive approval is unavailable." };
+      return {
+        kind: "declined",
+        reason: "Interactive approval is unavailable.",
+      };
     }
     console.error(
       `\nApproval required for ${terminalSafe(approval.toolName)}: ${terminalSafe(approval.display)}\nReason: ${terminalSafe(approval.reason)}`,
@@ -78,21 +85,14 @@ const consoleApprovalProvider: ToolApprovalProvider = {
 };
 
 export async function main(): Promise<void> {
-  const apiKeyVariable = "GOOGLE_GENERATIVE_AI_API_KEY";
-  const apiKey = process.env[apiKeyVariable]?.trim();
+  const apiKey = process.env[PROVIDER_API_KEY_VARIABLE]?.trim();
   if (apiKey === undefined || apiKey.length === 0) {
-    throw new MissingApiKeyError(apiKeyVariable);
+    throw new MissingApiKeyError(PROVIDER_API_KEY_VARIABLE);
   }
 
   const prompt = process.argv.slice(2).join(" ").trim();
   const model = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
-  const instructions = [
-    "You are a coding assistant working inside the user's repository.",
-    "Use the provided tools to inspect files before answering.",
-    "Keep answers concise and reference concrete file paths.",
-    "Do not use shell commands to delete files; use the delete tool only when the user explicitly requests removal.",
-    "Restricted tool calls pause for human approval. Never bypass or retry a declined action.",
-  ].join("\n");
+  const instructions = DEFAULT_INSTRUCTIONS;
 
   const agent = new Agent({
     model: new GeminiModel({ apiKey, model }),
@@ -100,7 +100,7 @@ export async function main(): Promise<void> {
     tools: createToolRegistry({ tools: [clockTool] }),
     context: new FullHistoryContext(),
     cwd: process.cwd(),
-    maxSteps: MAX_STEPS,
+    maxSteps: DEFAULT_STEPS,
     approvalProvider: consoleApprovalProvider,
     onEvent: printEvent,
   });
@@ -127,7 +127,7 @@ export async function main(): Promise<void> {
       instructions,
       cwd: process.cwd(),
       appConfig: {
-        maxSteps: MAX_STEPS,
+        maxSteps: DEFAULT_STEPS,
         preserveFullHistory: true,
       },
     });
@@ -290,11 +290,6 @@ function printEvent(event: AgentEvent): void {
   switch (event.type) {
     case AgentEventType.ToolStart:
       console.error(`tool: ${event.name}`);
-      break;
-    case AgentEventType.ToolApprovalResolved:
-      console.error(
-        `approval ${event.outcome.kind}: ${event.approval.toolName}`,
-      );
       break;
     case AgentEventType.ToolResult:
       console.error(

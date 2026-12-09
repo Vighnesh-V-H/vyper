@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bash } from "../src/tools/builtin/bash";
 import { clockTool } from "../src/tools/builtin/clock";
 import { deleteFile } from "../src/tools/builtin/delete";
 import { grep } from "../src/tools/builtin/grep";
@@ -15,7 +14,7 @@ import { ToolExecutionErrorKind } from "../src/types";
 import type { ToolApprovalOutcome } from "../src/types/tools";
 import { asToolCallId } from "../src/types/ids";
 
-const catalog = new ToolRegistry([clockTool, grep, read, deleteFile, bash]);
+const catalog = new ToolRegistry([clockTool, grep, read, deleteFile]);
 const cwd = process.cwd();
 const signal = new AbortController().signal;
 let nextCallId = 0;
@@ -175,30 +174,11 @@ describe("tool execution", () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content).toContain("Path must stay inside the working directory");
+      expect(result.content).toContain(
+        "Path must stay inside the working directory",
+      );
       await expect(access(outside)).resolves.toBeNull();
     });
-  });
-
-  test("escalates restricted shell commands before executing them", async () => {
-    let approvalCalls = 0;
-    const result = await executeTool(catalog, {
-      callId: asToolCallId(`test-${++nextCallId}`),
-      name: "bash",
-      arguments: { command: "printf approval-required" },
-      cwd,
-      signal,
-      approvalProvider: {
-        request: async (approval) => {
-          approvalCalls += 1;
-          expect(approval.display).toContain("printf approval-required");
-          return { kind: "declined" };
-        },
-      },
-    });
-
-    expect(approvalCalls).toBe(1);
-    expect(result.errorKind).toBe(ToolExecutionErrorKind.ApprovalDeclined);
   });
 
   test("cancels a pending approval without executing the tool", async () => {
@@ -222,7 +202,9 @@ describe("tool execution", () => {
           request: (_approval, options) => {
             approvalSignal = options?.signal;
             notifyApprovalStarted();
-            return new Promise((resolve) => { releaseApproval = resolve; });
+            return new Promise((resolve) => {
+              releaseApproval = resolve;
+            });
           },
         },
       });
@@ -266,6 +248,54 @@ describe("tool execution", () => {
     expect(result.content).toContain(
       "Path must stay inside the working directory",
     );
+  });
+
+  test("blocks credential files while preserving source files during grep", async () => {
+    await withTempDirectory(async (directory) => {
+      await writeFile(join(directory, ".env"), "API_KEY=do-not-return\n");
+      await mkdir(join(directory, ".aws"));
+      await mkdir(join(directory, ".git"));
+      await writeFile(join(directory, ".aws", "credentials"), "token=also-private\n");
+      await writeFile(join(directory, ".git", "config"), "url=git-secret\n");
+      await writeFile(join(directory, "source.ts"), "const ready = true;\n");
+      await writeFile(join(directory, "tokens.ts"), "const ready = true;\n");
+      await writeFile(join(directory, "secrets.test.ts"), "const ready = true;\n");
+
+      const directRead = await runTool("read", { path: ".env" }, directory);
+      expect(directRead.isError).toBe(true);
+      expect(directRead.content).toContain("credential or sensitive configuration");
+      const nestedRead = await runTool("read", { path: ".aws/credentials" }, directory);
+      expect(nestedRead.isError).toBe(true);
+      const gitRead = await runTool("read", { path: ".git/config" }, directory);
+      expect(gitRead.isError).toBe(true);
+      const sourceRead = await runTool("read", { path: "tokens.ts" }, directory);
+      expect(sourceRead.isError).toBe(false);
+
+      const search = await runTool("grep", { pattern: "API_KEY|token|ready" }, directory);
+      expect(search.isError).toBe(false);
+      expect(search.content).toContain("source.ts:1: const ready = true;");
+      expect(search.content).toContain("tokens.ts:1: const ready = true;");
+      expect(search.content).toContain("secrets.test.ts:1: const ready = true;");
+      expect(search.content).not.toContain("do-not-return");
+      expect(search.content).not.toContain("also-private");
+      expect(search.content).not.toContain("git-secret");
+    });
+  });
+
+  test("checks sensitive names relative to the project root", async () => {
+    await withTempDirectory(async (directory) => {
+      const projectRoot = join(directory, "tokens", "client");
+      await mkdir(join(projectRoot, "src"), { recursive: true });
+      await writeFile(join(projectRoot, "src", "index.ts"), "export const ready = true;\n");
+
+      const readResult = await runTool("read", { path: "src/index.ts" }, projectRoot);
+      expect(readResult.isError).toBe(false);
+      expect(readResult.content).toContain("export const ready = true;");
+
+      const grepResult = await runTool("grep", { pattern: "ready" }, projectRoot);
+      expect(grepResult.isError).toBe(false);
+      expect(grepResult.content).toContain(`${join("src", "index.ts")}:1: export const ready = true;`);
+    });
   });
 
   test("bounds memory when reading an oversized file", async () => {

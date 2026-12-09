@@ -1,10 +1,8 @@
 import {
   AgentError,
   ConfigurationError,
-  ContextError,
   ConversationError,
   ERROR_MESSAGES,
-  ToolRegistrationError,
   toError,
 } from "../errors";
 import { AgentErrorStage, AgentEventType, AgentStatus } from "../types/agent";
@@ -16,259 +14,40 @@ import type {
   AgentResult,
   AgentRunOptions,
 } from "../types/agent";
-import type {
-  ContextManager,
-  PreparedContext,
-  TokenUsage,
-} from "../types/context";
+import type { ContextManager, TokenUsage } from "../types/context";
 import type { ToolCallId } from "../types/ids";
 import type { Message, ToolCall, UserMessage } from "../types/message";
-import type {
-  Model,
-  ModelRequest,
-  ModelResponse,
-  ModelTool,
-} from "../types/model";
-import { ToolExecutionErrorKind } from "../types/tools";
+import type { Model, ModelRequest, ModelResponse } from "../types/model";
 import type {
   ToolApprovalOutcome,
   ToolApprovalRequest,
   ToolCatalog,
-  ToolDefinition,
   ToolExecutionResult,
 } from "../types/tools";
+import { ToolExecutionErrorKind } from "../types/tools";
 import { ToolExecutionEngine } from "../tools/executor";
 import type { ToolExecutionEngineOptions } from "../tools/executor";
-import { createModelTools } from "../tools/model-tools";
-import { validateToolDefinition } from "../tools/validation";
-import { isNonEmptyString } from "../util/is-non-empty-string";
-import { isRecord } from "../util/is-record";
 import { omitUndefined } from "../util/omit-undefined";
 import {
   appendUserMessage,
   normalizeConversation,
   validateConversation,
 } from "./conversation";
+import {
+  cloneResponseForEvent,
+  cloneToolResultForEvent,
+  responseText,
+  syntheticToolResult,
+} from "./event-payloads";
 import { AgentEventChannels } from "./events";
 import { collectModelStream } from "./model-stream";
 import type { ModelStreamResult } from "./model-stream";
 import { readResponseUsage, validateModelResponse } from "./model-response";
-
-const DEFAULT_MAX_STEPS = 32;
-const FINAL_STEP_INSTRUCTION =
-  "You have reached the final step of this run. Do not call any tools. Answer the user using the information already available.";
-
-interface ToolSnapshot {
-  readonly catalog: ToolCatalog;
-  readonly modelTools: ModelTool[];
-}
-
-function snapshotTools(catalog: ToolCatalog): ToolSnapshot {
-  const tools = new Map<string, ToolDefinition>();
-  for (const tool of catalog.list()) {
-    validateToolDefinition(tool);
-    if (tools.has(tool.name)) {
-      throw new ToolRegistrationError(
-        ERROR_MESSAGES.agent.duplicateTool(tool.name),
-      );
-    }
-    tools.set(tool.name, tool);
-  }
-
-  return {
-    catalog: {
-      get: (name) => tools.get(name),
-      list: () => [...tools.values()],
-    },
-    modelTools: createModelTools(tools.values()),
-  };
-}
-
-function cloneResponseForEvent(response: ModelResponse): ModelResponse {
-  return omitUndefined({
-    text: response.text,
-    toolCalls: response.toolCalls.map((call) => ({
-      id: call.id,
-      name: call.name,
-      arguments: structuredClone(call.arguments),
-    })),
-    usage: response.usage === undefined ? undefined : { ...response.usage },
-  });
-}
-
-/**
- * Tool results are flat, primitive-only records, so a shallow copy fully
- * isolates event handlers from the result later written into conversation
- * history.
- */
-function cloneToolResultForEvent(
-  result: ToolExecutionResult,
-): ToolExecutionResult {
-  return { ...result };
-}
-
-/** Best-effort text extraction for a response captured during cancellation. */
-function responseText(value: unknown): string | undefined {
-  if (!isRecord(value) || typeof value.text !== "string") return undefined;
-  return value.text;
-}
-
-function syntheticToolResult(
-  callId: ToolCallId,
-  name: string,
-  content: string,
-  errorKind:
-    ToolExecutionErrorKind.Cancelled | ToolExecutionErrorKind.Execution,
-): ToolExecutionResult {
-  return { callId, name, content, isError: true, errorKind, durationMs: 0 };
-}
-
-interface NormalizedAgentOptions {
-  readonly maxSteps: number;
-  readonly engineOptions: ToolExecutionEngineOptions;
-}
-
-function normalizeAgentOptions(options: AgentOptions): NormalizedAgentOptions {
-  if (!options || typeof options !== "object") {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.optionsMustBeObject);
-  }
-  if (!options.model || typeof options.model.generate !== "function") {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.modelMustProvideGenerate);
-  }
-  if (
-    !options.context ||
-    typeof options.context.prepare !== "function" ||
-    typeof options.context.observe !== "function"
-  ) {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.contextMustProvideHooks);
-  }
-  if (
-    !options.tools ||
-    typeof options.tools.get !== "function" ||
-    typeof options.tools.list !== "function"
-  ) {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.toolsMustProvideCatalog);
-  }
-  if (typeof options.instructions !== "string") {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.instructionsMustBeString);
-  }
-  if (!isNonEmptyString(options.cwd)) {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.cwdMustBeNonEmptyString);
-  }
-  if (options.onEvent !== undefined && typeof options.onEvent !== "function") {
-    throw new ConfigurationError(ERROR_MESSAGES.agent.onEventMustBeFunction);
-  }
-  if (
-    options.onEventError !== undefined &&
-    typeof options.onEventError !== "function"
-  ) {
-    throw new ConfigurationError(
-      ERROR_MESSAGES.agent.onEventErrorMustBeFunction,
-    );
-  }
-  if (
-    options.interceptors !== undefined &&
-    (!Array.isArray(options.interceptors) ||
-      options.interceptors.some(
-        (interceptor) => typeof interceptor !== "function",
-      ))
-  ) {
-    throw new ConfigurationError(
-      ERROR_MESSAGES.agent.interceptorsMustBeFunctions,
-    );
-  }
-  if (
-    options.approvalProvider !== undefined &&
-    (!options.approvalProvider || typeof options.approvalProvider.request !== "function")
-  ) {
-    throw new ConfigurationError("approvalProvider must provide request()");
-  }
-
-  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
-  if (!Number.isInteger(maxSteps) || maxSteps <= 0) {
-    throw new ConfigurationError(
-      ERROR_MESSAGES.agent.maxStepsMustBePositiveInteger,
-    );
-  }
-
-  return {
-    maxSteps,
-    engineOptions: omitUndefined({
-      timeoutMs: options.toolTimeoutMs,
-      concurrency: options.toolConcurrency,
-      maxResultChars: options.maxToolResultChars,
-      approvalProvider: options.approvalProvider,
-    }),
-  };
-}
-
-interface PreparedStep {
-  readonly messages: Message[];
-  readonly toolCallIds: Set<ToolCallId>;
-  readonly system: string;
-  readonly compacted: boolean;
-  readonly tokensEstimated: number;
-}
-
-/**
- * Validate a context rewrite before it can reach the model. A manager may
- * compact history, but the result must still be a valid conversation with
- * every tool call paired to its results.
- */
-function validatePreparedContext(
-  prepared: PreparedContext,
-  fallbackSystem: string,
-): PreparedStep {
-  if (
-    !prepared ||
-    !Array.isArray(prepared.messages) ||
-    typeof prepared.compacted !== "boolean" ||
-    typeof prepared.tokensEstimated !== "number" ||
-    !Number.isFinite(prepared.tokensEstimated) ||
-    prepared.tokensEstimated < 0
-  ) {
-    throw new ContextError(ERROR_MESSAGES.context.invalidPreparedContext);
-  }
-  if (prepared.system !== undefined && typeof prepared.system !== "string") {
-    throw new ContextError(ERROR_MESSAGES.context.systemPromptMustBeString);
-  }
-
-  let messages: Message[];
-  let toolCallIds: Set<ToolCallId>;
-  try {
-    messages = normalizeConversation(prepared.messages);
-    toolCallIds = validateConversation(messages);
-  } catch (error) {
-    const failure = toError(error);
-    throw new ContextError(
-      ERROR_MESSAGES.context.invalidMessages(failure.message),
-      { cause: failure },
-    );
-  }
-
-  return {
-    messages,
-    toolCallIds,
-    system: prepared.system ?? fallbackSystem,
-    compacted: prepared.compacted,
-    tokensEstimated: prepared.tokensEstimated,
-  };
-}
-
-function buildRequestMessages(
-  history: readonly Message[],
-  system: string,
-  finalStep: boolean,
-): Message[] {
-  // The final step is forced tool-free so the run can end with an answer
-  // instead of another assistant/tool pair.
-  const messages: Message[] =
-    system.length > 0
-      ? [{ role: "system", content: system }, ...history]
-      : [...history];
-  if (finalStep) appendUserMessage(messages, FINAL_STEP_INSTRUCTION);
-  return messages;
-}
+import { normalizeAgentOptions } from "./options";
+import { buildRequestMessages, validatePreparedContext } from "./step";
+import type { PreparedStep } from "./step";
+import { snapshotTools } from "./tool-snapshot";
+import type { ToolSnapshot } from "./tool-snapshot";
 
 /**
  * A provider-neutral agent loop.

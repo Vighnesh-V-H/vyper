@@ -1,24 +1,20 @@
 import { createToolRegistry, builtinTools } from "../../src/tools/discovery";
 import { spawnSync } from "node:child_process";
+import {
+  DEFAULT_INSTRUCTIONS,
+  DEFAULT_MODEL,
+  DEFAULT_STEPS,
+  PROVIDER_API_KEY_VARIABLE,
+} from "../../src/app-defaults";
 import { clockTool } from "../../src/tools/builtin/clock";
 import { resolveSessionDirectory } from "../../src/cli";
 import type { ToolDefinition } from "../../src/types/tools";
 import { preview } from "./format";
 import type { ToolSummary, TuiConfig } from "./types";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
-const MAX_STEPS = 12;
-const API_KEY_VARIABLE = "GOOGLE_GENERATIVE_AI_API_KEY";
-
 const BUILTIN_NAMES = new Set(builtinTools.map((tool) => tool.name));
 
-export const INSTRUCTIONS = [
-  "You are a coding assistant working inside the user's repository.",
-  "Use the provided tools to inspect files before answering.",
-  "Keep answers concise and reference concrete file paths.",
-  "Do not use shell commands to delete files; use the delete tool only when the user explicitly requests removal.",
-  "Restricted tool calls pause for human approval. Never bypass or retry a declined action.",
-].join("\n");
+export const INSTRUCTIONS = DEFAULT_INSTRUCTIONS;
 
 function summarize(tool: ToolDefinition): ToolSummary {
   return {
@@ -34,7 +30,7 @@ function summarize(tool: ToolDefinition): ToolSummary {
  */
 export function loadTuiConfig(): TuiConfig {
   const registry = createToolRegistry({ tools: [clockTool] });
-  const apiKey = process.env[API_KEY_VARIABLE]?.trim();
+  const apiKey = process.env[PROVIDER_API_KEY_VARIABLE]?.trim();
   const configuredModel = process.env.GEMINI_MODEL?.trim();
 
   const cwd = process.cwd();
@@ -56,7 +52,7 @@ export function loadTuiConfig(): TuiConfig {
         : configuredModel,
     apiKey: apiKey === undefined || apiKey.length === 0 ? undefined : apiKey,
     instructions: INSTRUCTIONS,
-    maxSteps: MAX_STEPS,
+    maxSteps: DEFAULT_STEPS,
     toolConcurrency: 1,
     sessionDirectory: resolveSessionDirectory(
       process.cwd(),

@@ -28,6 +28,8 @@ export const ERROR_MESSAGES = {
     onEventErrorMustBeFunction: "AgentOptions.onEventError must be a function",
     interceptorsMustBeFunctions:
       "Agent interceptors must be an array of functions",
+    approvalProviderMustProvideRequest:
+      "AgentOptions.approvalProvider must provide request()",
     maxStepsMustBePositiveInteger:
       "AgentOptions.maxSteps must be a positive integer",
     inputMustBeStringOrMessages:
@@ -144,6 +146,7 @@ export const ERROR_MESSAGES = {
     offsetMustBePositiveInteger: "offset must be a positive integer",
     limitMustBePositiveInteger: "limit must be a positive integer",
     pathOutsideWorkingDirectory: "Path must stay inside the working directory",
+    sensitivePathBlocked: "Access to a credential or sensitive configuration path is blocked",
     deleteSymlinkNotAllowed: "Deleting symbolic links is not allowed",
     deleteRegularFileOnly: "Only regular files can be deleted",
     fileExceedsMaxBytes: (maxBytes: number): string =>

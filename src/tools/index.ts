@@ -14,10 +14,16 @@ export {
 } from "./validation";
 export { defineTool } from "./define-tool";
 export type { DefinedTool, DefineToolOptions } from "./define-tool";
+export { defineSandboxedCommandTool } from "./sandboxed-command";
+export type {
+  DefineSandboxedCommandToolOptions,
+  SandboxCommandPlan,
+} from "./sandboxed-command";
 export { read } from "./builtin/read";
 export { deleteFile } from "./builtin/delete";
 export { grep } from "./builtin/grep";
-export { bash } from "./builtin/bash";
+export { bash, createBashTool, parseCommandArguments } from "./builtin/bash";
+export type { BashSandboxOptions } from "./builtin/bash";
 
 export { ToolExecutionErrorKind } from "../types/tools";
 export type {

@@ -1,27 +1,19 @@
-import { exec } from "node:child_process";
-import { promisify } from "node:util";
 import {
   ERROR_MESSAGES,
   ToolCancelledError,
   ToolExecutionError,
-  errorMessage,
+  ToolTimeoutError,
 } from "../../errors";
+import type { SandboxBroker, SandboxSpec } from "../../types/sandbox";
 import type { JsonObjectSchema, JsonSchemaValue } from "../../types/json-schema";
-import { isNonEmptyString } from "../../util/is-non-empty-string";
-import { isRecord } from "../../util/is-record";
-import { omitUndefined } from "../../util/omit-undefined";
+import type { ToolContext } from "../../types/tools";
 import { readArguments, requiredNonBlankString } from "../arguments";
 import { defineTool } from "../define-tool";
-
-const MAX_COMMAND_LENGTH = 500;
 
 const parameters = {
   type: "object",
   properties: {
-    command: {
-      type: "string",
-      description: "Shell command to execute",
-    },
+    command: { type: "string", description: "Command and arguments; no shell is implied" },
   },
   required: ["command"],
   additionalProperties: false,
@@ -29,99 +21,139 @@ const parameters = {
 
 type BashArgs = JsonSchemaValue<typeof parameters>;
 
-interface ExecFailure {
-  readonly message: string;
-  readonly code?: number | string;
-  readonly stdout?: string;
-  readonly stderr?: string;
+export interface BashSandboxOptions {
+  readonly broker: SandboxBroker;
+  /** Return a canonical, policy-compiled spec for this command and tool call. */
+  readonly createSpec: (
+    context: ToolContext,
+    argv: readonly string[],
+  ) => SandboxSpec | Promise<SandboxSpec>;
 }
-
-const run = promisify(exec);
-const SAFE_COMMANDS = new Set([
-  "ls",
-  "pwd",
-  "which",
-  "head",
-  "tail",
-  "wc",
-  "git",
-]);
 
 function parse(input: unknown): BashArgs {
   const value = readArguments(input);
-  const command = requiredNonBlankString(
-    value,
-    "command",
-    ERROR_MESSAGES.tools.commandMustBeNonEmptyString,
-  ).trim();
-  if (command.length > MAX_COMMAND_LENGTH) {
-    throw new Error(ERROR_MESSAGES.tools.commandTooLong(MAX_COMMAND_LENGTH));
+  return {
+    command: requiredNonBlankString(
+      value,
+      "command",
+      ERROR_MESSAGES.tools.commandMustBeNonEmptyString,
+    ).trim(),
+  };
+}
+
+/**
+ * Split a simple command line into argv without invoking a shell. Quotes group
+ * an argument; expansions, substitutions, pipes, and redirections have no
+ * special meaning. Use `bash -c ...` only when the sandbox profile allows bash.
+ */
+export function parseCommandArguments(command: string): readonly string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let tokenStarted = false;
+  let quote: "single" | "double" | undefined;
+  let escaping = false;
+
+  for (const character of command) {
+    if (escaping) {
+      token += character;
+      tokenStarted = true;
+      escaping = false;
+      continue;
+    }
+    if (quote === "single") {
+      if (character === "'") quote = undefined;
+      else token += character;
+      tokenStarted = true;
+      continue;
+    }
+    if (quote === "double") {
+      if (character === '"') quote = undefined;
+      else if (character === "\\") escaping = true;
+      else token += character;
+      tokenStarted = true;
+      continue;
+    }
+    if (character === "\\") {
+      escaping = true;
+      tokenStarted = true;
+    } else if (character === "'") {
+      quote = "single";
+      tokenStarted = true;
+    } else if (character === '"') {
+      quote = "double";
+      tokenStarted = true;
+    } else if (/\s/.test(character)) {
+      if (tokenStarted) {
+        tokens.push(token);
+        token = "";
+        tokenStarted = false;
+      }
+    } else {
+      token += character;
+      tokenStarted = true;
+    }
   }
-  return { command };
+  if (escaping || quote !== undefined) {
+    throw new ToolExecutionError("Command has an unterminated quote or escape.");
+  }
+  if (tokenStarted) tokens.push(token);
+  if (tokens.length === 0 || tokens[0]!.length === 0) {
+    throw new ToolExecutionError("Command must start with a non-empty executable.");
+  }
+  return tokens;
 }
 
-function isSafe(command: string): boolean {
-  if (/[;&|`$<>\n\r]/.test(command) || /\$\(|\\/.test(command)) return false;
-  const [program, subcommand, ...args] = command.split(/\s+/);
-  if (!program || !SAFE_COMMANDS.has(program)) return false;
-  if (program !== "git") return true;
-  return subcommand === "status" && args.length === 0;
-}
+/**
+ * Create a command tool that delegates every subprocess to an OS SandboxBroker.
+ * The default exported `bash` tool is deliberately disabled until an
+ * application supplies a verified sandbox and policy-compiled spec.
+ */
+export function createBashTool(options?: BashSandboxOptions) {
+  return defineTool({
+    name: "bash",
+    description: `Run a command in an OS sandbox. No shell is invoked implicitly; arguments are passed directly. Shell scripts require an explicit shell executable and are subject to the sandbox profile. Without a configured OS SandboxBroker, command execution is disabled.`,
+    parameters,
+    parse,
+    async execute({ command }, context) {
+      if (!options) {
+        throw new ToolExecutionError(
+          "Command execution is disabled: configure an OS SandboxBroker before enabling the bash tool.",
+        );
+      }
+      if (context.signal.aborted) throw new ToolCancelledError();
 
-/** Read the fields Node's child_process errors expose, without trusting them. */
-function readExecFailure(error: unknown): ExecFailure {
-  if (!isRecord(error)) return { message: errorMessage(error) };
+      const argv = parseCommandArguments(command);
+      const [executable, ...args] = argv;
+      const spec = await options.createSpec(context, argv);
+      const result = await options.broker.run(
+        spec,
+        { executable: executable!, args },
+        { signal: context.signal },
+      );
+      if (context.signal.aborted || result.terminationReason === "cancelled") {
+        throw new ToolCancelledError();
+      }
+      if (result.timedOut || result.terminationReason === "timeout") {
+        throw new ToolTimeoutError(spec.limits.wallTimeMs);
+      }
 
-  const { code, stdout, stderr } = error;
-  return omitUndefined({
-    message: errorMessage(error),
-    code:
-      typeof code === "number" || typeof code === "string" ? code : undefined,
-    stdout: isNonEmptyString(stdout) ? stdout : undefined,
-    stderr: isNonEmptyString(stderr) ? stderr : undefined,
+      const output = [result.stdout, result.stderr]
+        .filter((part) => part.length > 0)
+        .join("\n")
+        .trimEnd();
+      if (result.exitCode !== 0 || result.terminationReason === "output-limit") {
+        const status = result.terminationReason === "output-limit"
+          ? "output limit exceeded"
+          : `exit code ${result.exitCode ?? "unknown"}`;
+        throw new ToolExecutionError(
+          output.length > 0 ? `${status}:\n${output}` : `Command failed with ${status}.`,
+        );
+      }
+      return output || "(no output)";
+    },
+    render: (_args, result) => result,
   });
 }
 
-export const bash = defineTool({
-  name: "bash",
-  description: `Run one shell command in the working directory. Read-only inspection commands on the automatic allowlist run directly; every other command requires explicit human approval before execution.\nWHEN TO USE: Running simple read-only inspection commands such as ls, pwd, head, tail, wc, which, or git status. Ask before any other command.\nWHEN NOT TO USE: Reading a file (use read) or searching file contents (use grep).\nARGUMENTS:\n- command (string, required): Exact command to execute; limited to ${MAX_COMMAND_LENGTH} characters. The human approval prompt displays the command verbatim.`,
-  parameters,
-  parse,
-  approval: ({ command }) => isSafe(command)
-    ? undefined
-    : {
-        display: `Execute command ${JSON.stringify(command)}`,
-        reason: "This command is outside the automatic read-only allowlist.",
-      },
-  async execute({ command }, { cwd, signal }) {
-    if (signal.aborted) throw new ToolCancelledError();
-    try {
-      const { stdout, stderr } = await run(command, {
-        cwd,
-        encoding: "utf8",
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-        signal,
-      });
-      const output = [stdout, stderr]
-        .filter((part) => part.length > 0)
-        .join("\n");
-      return output.trimEnd() || "(no output)";
-    } catch (error) {
-      const failure = readExecFailure(error);
-      if (signal.aborted) throw new ToolCancelledError();
-      const output = [failure.stdout, failure.stderr]
-        .filter(isNonEmptyString)
-        .join("\n");
-      throw new ToolExecutionError(
-        ERROR_MESSAGES.tools.commandFailed(
-          failure.code,
-          output,
-          failure.message,
-        ),
-        { cause: error },
-      );
-    }
-  },
-  render: (_args, result) => result,
-});
+/** Fails closed by default: it never executes commands as the host process. */
+export const bash = createBashTool();
