@@ -45,6 +45,41 @@ export function optionalString(
   return value;
 }
 
+/** Read an optional boolean argument. */
+export function optionalBoolean(
+  args: Record<string, unknown>,
+  key: string,
+  message: string,
+): boolean | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new ToolInputError(message);
+  return value;
+}
+
+/** Maximum supported length for a tool-supplied relative path. */
+export const MAX_TOOL_PATH_LENGTH = 500;
+
+/**
+ * Read a required relative path and reject values that would be unsafe to
+ * pass to path resolution: blank strings, overlong values, and control
+ * characters. Containment is enforced separately against the working root.
+ */
+export function requiredToolPath(
+  args: Record<string, unknown>,
+  key: string,
+  message: string,
+): string {
+  const path = requiredNonBlankString(args, key, message);
+  if (path.length > MAX_TOOL_PATH_LENGTH) {
+    throw new ToolInputError(ERROR_MESSAGES.tools.pathTooLong(MAX_TOOL_PATH_LENGTH));
+  }
+  if (/[\u0000-\u001f\u007f]/.test(path)) {
+    throw new ToolInputError(ERROR_MESSAGES.tools.pathContainsControlCharacters);
+  }
+  return path;
+}
+
 /** Read an optional positive integer argument. */
 export function optionalPositiveInteger(
   args: Record<string, unknown>,

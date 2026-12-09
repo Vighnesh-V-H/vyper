@@ -1,11 +1,22 @@
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, realpath, unlink } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import {
+  chmod,
+  lstat,
+  realpath,
+  rename,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   ERROR_MESSAGES,
   ToolCancelledError,
   ToolExecutionError,
 } from "../errors";
+import { isMissingFile, isMissingPath } from "../util/fs-errors";
 import { isSensitiveRelativePath } from "../util/sensitive-path";
 import { assertInsideRoot } from "./path-safety";
 
@@ -15,6 +26,17 @@ export interface BoundedTextFile {
   readonly content: string;
   readonly bytesRead: number;
   readonly truncated: boolean;
+}
+
+export interface ResolveWritablePathOptions {
+  /** Reject the call when the target file does not already exist. */
+  readonly mustExist?: boolean;
+}
+
+export interface ResolvedWritablePath {
+  readonly root: string;
+  readonly path: string;
+  readonly exists: boolean;
 }
 
 /** Resolve a user-supplied relative path and verify its canonical target. */
@@ -72,6 +94,105 @@ export async function deleteWorkingFile(
   }
   if (signal.aborted) throw new ToolCancelledError();
   await unlink(path);
+}
+
+/**
+ * Resolve a path for writing without following a symlink at the target.
+ *
+ * The parent directory must already exist. Its canonical path is checked
+ * against the root, so a symlinked directory cannot redirect the write outside
+ * the working tree. Existing files must be regular files; new files are
+ * allowed unless `mustExist` is set.
+ */
+export async function resolveWritablePath(
+  cwd: string,
+  requestedPath: string,
+  options: ResolveWritablePathOptions = {},
+): Promise<ResolvedWritablePath> {
+  if (isAbsolute(requestedPath)) {
+    throw new ToolExecutionError(
+      ERROR_MESSAGES.tools.pathOutsideWorkingDirectory,
+    );
+  }
+
+  const root = await realpath(cwd);
+  const requested = resolve(root, requestedPath);
+  assertInsideRoot(root, requested);
+
+  let exists = false;
+  try {
+    const requestedInfo = await lstat(requested);
+    exists = true;
+    if (requestedInfo.isSymbolicLink()) {
+      throw new ToolExecutionError(ERROR_MESSAGES.tools.writeSymlinkNotAllowed);
+    }
+    if (!requestedInfo.isFile()) {
+      throw new ToolExecutionError(ERROR_MESSAGES.tools.writeRegularFileOnly);
+    }
+  } catch (error) {
+    if (!isMissingPath(error)) throw error;
+  }
+
+  if (options.mustExist === true && !exists) {
+    throw new ToolExecutionError(
+      ERROR_MESSAGES.tools.fileNotFound(requestedPath),
+    );
+  }
+
+  let parent: string;
+  try {
+    parent = await realpath(dirname(requested));
+  } catch (error) {
+    if (isMissingPath(error)) {
+      throw new ToolExecutionError(ERROR_MESSAGES.tools.parentDirectoryMissing);
+    }
+    throw error;
+  }
+  assertInsideRoot(root, parent);
+  const parentInfo = await stat(parent);
+  if (!parentInfo.isDirectory()) {
+    throw new ToolExecutionError(ERROR_MESSAGES.tools.parentNotDirectory);
+  }
+
+  const path = resolve(parent, basename(requested));
+  assertInsideRoot(root, path);
+  if (isSensitiveRelativePath(relative(root, path))) {
+    throw new ToolExecutionError(ERROR_MESSAGES.tools.sensitivePathBlocked);
+  }
+  return { root, path, exists };
+}
+
+/**
+ * Write text through a temporary file in the same directory, then rename it
+ * into place. The rename keeps readers from observing a partially written file
+ * and preserves the existing permission bits when the target already exists.
+ */
+export async function writeTextFile(
+  path: string,
+  content: string,
+  signal: AbortSignal,
+): Promise<number> {
+  if (signal.aborted) throw new ToolCancelledError();
+  const bytes = Buffer.byteLength(content, "utf8");
+  let mode: number | undefined;
+  try {
+    mode = (await lstat(path)).mode & 0o777;
+  } catch (error) {
+    if (!isMissingFile(error)) throw error;
+  }
+
+  const directory = dirname(path);
+  const temporary = join(directory, `.vyper-write-${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, content, { encoding: "utf8", flag: "wx" });
+    if (mode !== undefined) await chmod(temporary, mode);
+    if (signal.aborted) throw new ToolCancelledError();
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+  return bytes;
 }
 
 /** Read at most maxBytes, with only one stream chunk of transient overhead. */

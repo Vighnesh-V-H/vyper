@@ -53,8 +53,8 @@ Library users can compose `FileEventLog`,
 
 ## Restricted tools and human approval
 
-Built-in file deletion and any tool that declares an approval prompt stop before
-execution and wait for a human decision. In the TUI, press `y` and Enter to
+Built-in file writes, edits, and deletion, plus any tool that declares an
+approval prompt, stop before execution and wait for a human decision. In the TUI, press `y` and Enter to
 proceed or `n` and Enter to decline; the pending action and reason appear in the
 transcript. The interactive CLI asks the same question. Non-interactive CLI runs
 decline approval requests, and library users without an approval provider fail
