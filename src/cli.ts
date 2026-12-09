@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Agent } from "./agent/agent";
 import { ChatSession } from "./session/chat";
+import { awaitApprovalAnswer } from "./cli-approval";
 import { FullHistoryContext } from "./context/full-history";
 import { ERROR_MESSAGES, MissingApiKeyError, errorMessage } from "./errors";
 import { FileEventLog } from "./event-log/file";
@@ -52,29 +53,7 @@ const consoleApprovalProvider: ToolApprovalProvider = {
     );
     const rl = createInterface({ input: process.stdin, output: process.stderr });
     try {
-      const answer = await new Promise<string | undefined>((resolve) => {
-        let settled = false;
-        const finish = (value: string | undefined): void => {
-          if (settled) return;
-          settled = true;
-          rl.off("SIGINT", onInterrupt);
-          rl.off("close", onClose);
-          options.signal?.removeEventListener("abort", onAbort);
-          resolve(value);
-        };
-        const onInterrupt = (): void => finish(undefined);
-        const onClose = (): void => finish(undefined);
-        const onAbort = (): void => finish(undefined);
-
-        rl.once("SIGINT", onInterrupt);
-        rl.once("close", onClose);
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-        if (options.signal?.aborted) {
-          onAbort();
-          return;
-        }
-        void rl.question("Proceed? [y/N] ").then(finish, onClose);
-      });
+      const answer = await awaitApprovalAnswer(rl, options.signal);
       return answer?.trim().toLowerCase() === "y"
         ? { kind: "approved" }
         : { kind: "declined", reason: "Approval was cancelled or declined." };
