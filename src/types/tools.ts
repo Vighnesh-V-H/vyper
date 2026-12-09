@@ -54,9 +54,34 @@ export interface ToolContext {
   readonly concludeTurn?: () => void;
 }
 
+export interface ToolApprovalPrompt {
+  /** Safe, concise description of the action. Do not include secrets. */
+  readonly display: string;
+  readonly reason: string;
+}
+
+/** Human decision required before a restricted tool call may execute. */
+export interface ToolApprovalRequest extends ToolApprovalPrompt {
+  readonly callId: ToolCallId;
+  readonly toolName: string;
+}
+
+export type ToolApprovalOutcome =
+  | { readonly kind: "approved" }
+  | { readonly kind: "declined"; readonly reason?: string };
+
+export interface ToolApprovalProvider {
+  request(
+    approval: ToolApprovalRequest,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<ToolApprovalOutcome>;
+}
+
 export interface ToolDefinition<TArgs = unknown, TResult = unknown> extends ToolSchema {
   /** Parse and validate untrusted model-provided arguments. Throw a useful error if invalid. */
   parse(input: unknown): TArgs;
+  /** Return a prompt when this call must be explicitly approved; undefined means unrestricted. */
+  approval?(args: TArgs): ToolApprovalPrompt | undefined;
   execute(args: TArgs, context: ToolContext): Promise<TResult> | TResult;
   /** Convert a result into bounded, plain text for the conversation. */
   render(args: TArgs, result: TResult): string;
@@ -78,6 +103,8 @@ export enum ToolExecutionErrorKind {
   Cancelled = "cancelled",
   Timeout = "timeout",
   Execution = "execution",
+  ApprovalRequired = "approval-required",
+  ApprovalDeclined = "approval-declined",
 }
 
 export interface ToolExecutionResult {

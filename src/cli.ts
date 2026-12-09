@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Agent } from "./agent/agent";
 import { ChatSession } from "./session/chat";
+import { awaitApprovalAnswer } from "./cli-approval";
 import { FullHistoryContext } from "./context/full-history";
 import { ERROR_MESSAGES, MissingApiKeyError, errorMessage } from "./errors";
 import { FileEventLog } from "./event-log/file";
@@ -16,6 +17,7 @@ import { AgentEventType, AgentStatus } from "./types/agent";
 import type { AgentEvent, AgentResult } from "./types/agent";
 import { asSessionId } from "./types/ids";
 import type { SessionEvent } from "./types/session";
+import type { ToolApprovalProvider } from "./types/tools";
 import {
   DEFAULT_INSTRUCTIONS,
   DEFAULT_MODEL,
@@ -31,6 +33,35 @@ const DEFAULT_SESSION_DIRECTORY = resolve(
 );
 const EXIT_COMMANDS = new Set(["/exit", "/quit"]);
 const RESET_COMMANDS = new Set(["/new", "/clear"]);
+
+function terminalSafe(value: string): string {
+  return value
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ");
+}
+
+const consoleApprovalProvider: ToolApprovalProvider = {
+  async request(approval, options = {}) {
+    if (!process.stdin.isTTY) {
+      return {
+        kind: "declined",
+        reason: "Interactive approval is unavailable.",
+      };
+    }
+    console.error(
+      `\nApproval required for ${terminalSafe(approval.toolName)}: ${terminalSafe(approval.display)}\nReason: ${terminalSafe(approval.reason)}`,
+    );
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      const answer = await awaitApprovalAnswer(rl, options.signal);
+      return answer?.trim().toLowerCase() === "y"
+        ? { kind: "approved" }
+        : { kind: "declined", reason: "Approval was cancelled or declined." };
+    } finally {
+      rl.close();
+    }
+  },
+};
 
 export async function main(): Promise<void> {
   const apiKey = process.env[PROVIDER_API_KEY_VARIABLE]?.trim();
@@ -49,6 +80,7 @@ export async function main(): Promise<void> {
     context: new FullHistoryContext(),
     cwd: process.cwd(),
     maxSteps: DEFAULT_STEPS,
+    approvalProvider: consoleApprovalProvider,
     onEvent: printEvent,
   });
 

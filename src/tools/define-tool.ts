@@ -1,5 +1,9 @@
 import type { JsonObjectSchema, JsonSchemaValue } from "../types/json-schema";
-import type { ToolContext, ToolDefinition } from "../types/tools";
+import type {
+  ToolApprovalPrompt,
+  ToolContext,
+  ToolDefinition,
+} from "../types/tools";
 
 /**
  * A tool definition that retains the literal type of its schema.
@@ -27,6 +31,10 @@ export interface DefineToolOptions<
   readonly parameters: TSchema;
   /** Parse untrusted model input into the type described by `parameters`. */
   parse(input: unknown): JsonSchemaValue<TSchema>;
+  /** Return a human approval prompt for restricted calls, if needed. */
+  approval?: (
+    args: JsonSchemaValue<TSchema>,
+  ) => ToolApprovalPrompt | undefined;
   execute(
     args: JsonSchemaValue<TSchema>,
     context: ToolContext,

@@ -20,6 +20,7 @@ export type {
   SandboxCommandPlan,
 } from "./sandboxed-command";
 export { read } from "./builtin/read";
+export { deleteFile } from "./builtin/delete";
 export { grep } from "./builtin/grep";
 export { bash, createBashTool, parseCommandArguments } from "./builtin/bash";
 export type { BashSandboxOptions } from "./builtin/bash";
@@ -38,6 +39,10 @@ export type {
   JsonStringSchema,
   JsonValue,
   ToolSchema,
+  ToolApprovalOutcome,
+  ToolApprovalPrompt,
+  ToolApprovalProvider,
+  ToolApprovalRequest,
   ToolDefinition,
   ToolCatalog,
   ToolContext,

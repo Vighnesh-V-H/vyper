@@ -18,7 +18,12 @@ import type { ContextManager, TokenUsage } from "../types/context";
 import type { ToolCallId } from "../types/ids";
 import type { Message, ToolCall, UserMessage } from "../types/message";
 import type { Model, ModelRequest, ModelResponse } from "../types/model";
-import type { ToolCatalog, ToolExecutionResult } from "../types/tools";
+import type {
+  ToolApprovalOutcome,
+  ToolApprovalRequest,
+  ToolCatalog,
+  ToolExecutionResult,
+} from "../types/tools";
 import { ToolExecutionErrorKind } from "../types/tools";
 import { ToolExecutionEngine } from "../tools/executor";
 import type { ToolExecutionEngineOptions } from "../tools/executor";
@@ -526,6 +531,22 @@ export class Agent {
                 step,
                 callId: request.callId,
                 name: request.name,
+              }),
+            onApprovalRequested: (approval: ToolApprovalRequest) =>
+              emit({
+                type: AgentEventType.ToolApprovalRequested,
+                step,
+                approval,
+              }),
+            onApprovalResolved: (
+              approval: ToolApprovalRequest,
+              outcome: ToolApprovalOutcome,
+            ) =>
+              emit({
+                type: AgentEventType.ToolApprovalResolved,
+                step,
+                approval,
+                outcome,
               }),
             onResult: (result) =>
               emit({

@@ -51,6 +51,19 @@ history.
 Library users can compose `FileEventLog`,
 `SessionLog.open()`, and `ChatSession.open()` directly.
 
+## Restricted tools and human approval
+
+Built-in file deletion and any tool that declares an approval prompt stop before
+execution and wait for a human decision. In the TUI, press `y` and Enter to
+proceed or `n` and Enter to decline; the pending action and reason appear in the
+transcript. The interactive CLI asks the same question. Non-interactive CLI runs
+decline approval requests, and library users without an approval provider fail
+closed.
+
+Custom tools can declare a per-call `approval(args)` prompt in `defineTool()`.
+The execution engine validates the prompt and does not invoke the tool unless
+the configured `AgentOptions.approvalProvider` returns `approved`.
+
 ## Command sandboxing
 
 Command execution is disabled by default in the built-in `bash` tool. To enable

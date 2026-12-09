@@ -22,8 +22,9 @@ export function App(props: AppProps) {
   const [selectedCommand, setSelectedCommand] = useState(0);
   const chat = useChat(props.config);
   const commandSuggestions = useMemo(
-    () => matchingCommands(draft),
-    [draft],
+    () =>
+      chat.state.pendingApprovals.length > 0 ? [] : matchingCommands(draft),
+    [chat.state.pendingApprovals.length, draft],
   );
 
   const executeCommand = useCallback(
@@ -42,6 +43,17 @@ export function App(props: AppProps) {
 
   const submit = useCallback(
     (value: string): void => {
+      if (chat.state.pendingApprovals.length > 0) {
+        const decision = value.trim().toLowerCase();
+        if (["y", "yes", "approve", "proceed"].includes(decision)) {
+          chat.resolveApproval(true);
+        } else if (["n", "no", "decline", "deny"].includes(decision)) {
+          chat.resolveApproval(false);
+        } else {
+          setDraft(value);
+        }
+        return;
+      }
       const command = value.trim().toLowerCase();
       if (COMMANDS.some((item) => item.name === command)) {
         executeCommand(command);

@@ -1,7 +1,11 @@
 import { createReadStream } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath, unlink } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import { ERROR_MESSAGES, ToolExecutionError } from "../errors";
+import {
+  ERROR_MESSAGES,
+  ToolCancelledError,
+  ToolExecutionError,
+} from "../errors";
 import { isSensitiveRelativePath } from "../util/sensitive-path";
 import { assertInsideRoot } from "./path-safety";
 
@@ -34,6 +38,40 @@ export async function resolveWorkingPath(
     throw new ToolExecutionError(ERROR_MESSAGES.tools.sensitivePathBlocked);
   }
   return { root, path };
+}
+
+/** Remove one canonical regular file below cwd; symbolic links are refused. */
+export async function deleteWorkingFile(
+  cwd: string,
+  requestedPath: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) throw new ToolCancelledError();
+  if (isAbsolute(requestedPath)) {
+    throw new ToolExecutionError(
+      ERROR_MESSAGES.tools.pathOutsideWorkingDirectory,
+    );
+  }
+
+  const root = await realpath(cwd);
+  const requested = resolve(root, requestedPath);
+  assertInsideRoot(root, requested);
+  const requestedInfo = await lstat(requested);
+  if (requestedInfo.isSymbolicLink()) {
+    throw new ToolExecutionError(ERROR_MESSAGES.tools.deleteSymlinkNotAllowed);
+  }
+
+  const path = await realpath(requested);
+  assertInsideRoot(root, path);
+  if (isSensitiveRelativePath(relative(root, path))) {
+    throw new ToolExecutionError(ERROR_MESSAGES.tools.sensitivePathBlocked);
+  }
+  const targetInfo = await lstat(path);
+  if (!targetInfo.isFile()) {
+    throw new ToolExecutionError(ERROR_MESSAGES.tools.deleteRegularFileOnly);
+  }
+  if (signal.aborted) throw new ToolCancelledError();
+  await unlink(path);
 }
 
 /** Read at most maxBytes, with only one stream chunk of transient overhead. */

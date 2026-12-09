@@ -1,18 +1,25 @@
 import { ConfigurationError, ERROR_MESSAGES } from "../errors";
 import type { ToolDefinition } from "../types/tools";
 import { bash } from "./builtin/bash";
+import { deleteFile } from "./builtin/delete";
 import { grep } from "./builtin/grep";
 import { read } from "./builtin/read";
 import { ToolRegistry } from "./registry";
 
 /**
  * First-party tools. Applications may use these directly, compose them with
- * their own tools, or omit them entirely.
+ * their own tools, or omit them entirely. Destructive tools request approval
+ * through the executor before their handlers can run.
  */
-export const builtinTools: readonly ToolDefinition[] = Object.freeze([read, grep, bash]);
+export const builtinTools: readonly ToolDefinition[] = Object.freeze([
+  read,
+  grep,
+  bash,
+  deleteFile,
+]);
 
 export interface ToolDiscoveryOptions {
-  /** Include the first-party read/grep/bash tools. Defaults to true. */
+  /** Include the first-party read/grep/bash/delete tools. Defaults to true. */
   readonly builtins?: boolean;
   /** Application or plugin tools, considered after built-ins. */
   readonly tools?: Iterable<ToolDefinition>;

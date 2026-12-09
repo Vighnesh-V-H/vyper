@@ -28,6 +28,8 @@ export const ERROR_MESSAGES = {
     onEventErrorMustBeFunction: "AgentOptions.onEventError must be a function",
     interceptorsMustBeFunctions:
       "Agent interceptors must be an array of functions",
+    approvalProviderMustProvideRequest:
+      "AgentOptions.approvalProvider must provide request()",
     maxStepsMustBePositiveInteger:
       "AgentOptions.maxSteps must be a positive integer",
     inputMustBeStringOrMessages:
@@ -138,10 +140,15 @@ export const ERROR_MESSAGES = {
     argumentsMustBeObject: "Arguments must be an object",
     executionCancelled: "Tool execution cancelled",
     pathMustBeNonEmptyString: "path must be a non-empty string",
+    pathTooLong: (maxLength: number): string =>
+      `path must be at most ${maxLength} characters`,
+    pathContainsControlCharacters: "path must not contain control characters",
     offsetMustBePositiveInteger: "offset must be a positive integer",
     limitMustBePositiveInteger: "limit must be a positive integer",
     pathOutsideWorkingDirectory: "Path must stay inside the working directory",
     sensitivePathBlocked: "Access to a credential or sensitive configuration path is blocked",
+    deleteSymlinkNotAllowed: "Deleting symbolic links is not allowed",
+    deleteRegularFileOnly: "Only regular files can be deleted",
     fileExceedsMaxBytes: (maxBytes: number): string =>
       `File exceeds the ${maxBytes}-byte read limit`,
     patternMustBeString: "pattern must be a string",
@@ -150,6 +157,8 @@ export const ERROR_MESSAGES = {
     invalidRegularExpression: (detail: string): string =>
       `Invalid regular expression: ${detail}`,
     commandMustBeNonEmptyString: "command must be a non-empty string",
+    commandTooLong: (maxLength: number): string =>
+      `command must be at most ${maxLength} characters`,
     commandRequiresApproval:
       "Command requires approval or is not in the automatic allowlist",
     commandFailed: (
@@ -189,6 +198,8 @@ export const ERROR_MESSAGES = {
       `Invalid ${label}: execute must be a function`,
     renderMustBeFunction: (label: string): string =>
       `Invalid ${label}: render must be a function`,
+    approvalMustBeFunction: (label: string): string =>
+      `Invalid ${label}: approval must be a function when provided`,
   },
 
   toolRegistry: {
@@ -219,6 +230,17 @@ export const ERROR_MESSAGES = {
       `Tool ${name} failed to render its result: ${detail}`,
     renderMustReturnString: (name: string): string =>
       `Tool ${name} render() must return a string`,
+    approvalPromptFailed: (name: string, detail: string): string =>
+      `Tool ${name} could not prepare its approval request: ${detail}`,
+    invalidApprovalPrompt: (name: string): string =>
+      `Tool ${name} produced an invalid approval request`,
+    approvalProviderRequired: (name: string): string =>
+      `Tool ${name} requires human approval, but no approval provider is configured`,
+    approvalFailed: (detail: string): string =>
+      `Human approval request failed: ${detail}`,
+    invalidApprovalOutcome: "Human approval provider returned an invalid decision",
+    approvalDeclined: (reason?: string): string =>
+      reason ? `Human declined the tool call: ${reason}` : "Human declined the tool call",
   },
 
   // Event log and session persistence

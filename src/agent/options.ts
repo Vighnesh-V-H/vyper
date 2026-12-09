@@ -64,6 +64,16 @@ export function normalizeAgentOptions(
     );
   }
 
+  if (
+    options.approvalProvider !== undefined &&
+    (!options.approvalProvider ||
+      typeof options.approvalProvider.request !== "function")
+  ) {
+    throw new ConfigurationError(
+      ERROR_MESSAGES.agent.approvalProviderMustProvideRequest,
+    );
+  }
+
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   if (!Number.isInteger(maxSteps) || maxSteps <= 0) {
     throw new ConfigurationError(
@@ -77,6 +87,7 @@ export function normalizeAgentOptions(
       timeoutMs: options.toolTimeoutMs,
       concurrency: options.toolConcurrency,
       maxResultChars: options.maxToolResultChars,
+      approvalProvider: options.approvalProvider,
     }),
   };
 }
