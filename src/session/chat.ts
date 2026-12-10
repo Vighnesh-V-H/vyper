@@ -7,7 +7,12 @@ import type {
 } from "../types/agent";
 import type { TurnId } from "../types/ids";
 import type { Message } from "../types/message";
-import type { ChatAgent } from "../types/session";
+import type {
+  ChatAgent,
+  SessionSnapshot,
+} from "../types/session";
+import { SessionEventType } from "../types/session";
+import { ToolExecutionErrorKind } from "../types/tools";
 import type { SessionLog } from "./log";
 import { SessionRecorder } from "./recorder";
 
@@ -22,6 +27,12 @@ export interface ChatSessionOpenOptions extends ChatSessionOptions {
   readonly agent: ChatAgent;
   /** An opened, validated session log. */
   readonly session: SessionLog;
+  /**
+   * Resume the partial history of a turn interrupted by a crash. Defaults to
+   * true. Set false to retract such a turn and start from the last committed
+   * conversation instead.
+   */
+  readonly recoverInterruptedTurns?: boolean;
 }
 
 /**
@@ -39,6 +50,49 @@ function containsSummary(
       message.role === "user" &&
       (message.content === summary || message.content.startsWith(mergedPrefix)),
   );
+}
+
+/**
+ * Turn an interrupted turn into committed partial history. Responses and tool
+ * results are already durable; calls without a result get a synthetic error so
+ * the next request still has a valid assistant/tool pairing.
+ */
+async function recoverInterruptedTurn(
+  session: SessionLog,
+  snapshot: SessionSnapshot,
+): Promise<readonly Message[]> {
+  const turn = snapshot.interruptedTurn;
+  if (turn === undefined) {
+    if (snapshot.interruptedTurnId !== undefined) {
+      await session.retractTurn(snapshot.interruptedTurnId, "interrupted turn");
+      await session.flush();
+    }
+    return snapshot.messages;
+  }
+
+  for (const missing of turn.missingToolCalls) {
+    await session.append({
+      type: SessionEventType.ToolCompleted,
+      turnId: turn.turnId,
+      step: missing.step,
+      result: {
+        callId: missing.callId,
+        name: missing.name,
+        content: ERROR_MESSAGES.tools.interruptedBeforeResult,
+        isError: true,
+        errorKind: ToolExecutionErrorKind.Execution,
+        durationMs: 0,
+      },
+    });
+  }
+
+  const messages = [...snapshot.messages, ...turn.messages];
+  await session.finishTurn(turn.turnId, {
+    status: AgentStatus.Aborted,
+    messages,
+  });
+  await session.flush();
+  return messages;
 }
 
 /**
@@ -84,24 +138,32 @@ export class ChatSession {
     });
 
     const snapshot = await options.session.snapshot();
-    // A TurnFinished (including an aborted one) commits its snapshot. Only a
-    // process crash leaves an open turn with no committed history; retract it
-    // so a later replay never treats dangling events as conversation state.
-    if (snapshot.interruptedTurnId !== undefined) {
+    // A crash leaves an open turn between TurnStarted and TurnFinished. Resume
+    // its recorded progress by default; the old retraction behavior remains
+    // available for callers that prefer to discard it.
+    if (
+      snapshot.interruptedTurnId !== undefined &&
+      options.recoverInterruptedTurns === false
+    ) {
       await options.session.retractTurn(
         snapshot.interruptedTurnId,
         "interrupted turn",
       );
       await options.session.flush();
+      session.#messages = snapshot.messages;
+    } else {
+      session.#messages = await recoverInterruptedTurn(
+        options.session,
+        snapshot,
+      );
     }
-    session.#messages = snapshot.messages;
     // A compaction can leave the conversation only in its summary. Carry that
     // summary into the first request after resuming instead of dropping it,
     // unless a previous request already committed it into the conversation.
     session.#pendingSummary =
       snapshot.summary !== undefined &&
       snapshot.summary.length > 0 &&
-      !containsSummary(snapshot.messages, snapshot.summary)
+      !containsSummary(session.#messages, snapshot.summary)
         ? snapshot.summary
         : undefined;
     return session;

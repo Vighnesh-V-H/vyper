@@ -2,7 +2,8 @@ import { Agent } from "../../../src/agent/agent";
 import { MissingApiKeyError, errorMessage } from "../../../src/errors";
 import { FileEventLog } from "../../../src/event-log/file";
 import { createPromptSessionId } from "../../../src/cli";
-import { FullHistoryContext } from "../../../src/context/full-history";
+import { CompactingContext } from "../../../src/context/compacting";
+import { ModelSummarizer } from "../../../src/context/model-summarizer";
 import { GeminiModel } from "../../../src/providers/gemini";
 import { SessionEventCodec } from "../../../src/session/codec";
 import { ChatSession } from "../../../src/session/chat";
@@ -37,11 +38,18 @@ export async function openChatSession(
     throw new MissingApiKeyError("GOOGLE_GENERATIVE_AI_API_KEY");
   }
 
+  const modelClient = new GeminiModel({
+    apiKey: config.apiKey,
+    model: config.model,
+  });
   const agent = new Agent({
-    model: new GeminiModel({ apiKey: config.apiKey, model: config.model }),
+    model: modelClient,
     instructions: config.instructions,
     tools: config.tools,
-    context: new FullHistoryContext(),
+    context: new CompactingContext({
+      budget: { contextWindow: config.contextWindow },
+      summarizer: new ModelSummarizer({ model: modelClient }),
+    }),
     cwd: config.cwd,
     maxSteps: config.maxSteps,
     toolConcurrency: config.toolConcurrency,
@@ -65,8 +73,9 @@ export async function openChatSession(
     cwd: config.cwd,
     appConfig: {
       interface: "tui",
+      contextStrategy: "compacting-summary",
+      contextWindow: config.contextWindow,
       maxSteps: config.maxSteps,
-      preserveFullHistory: true,
     },
   });
 

@@ -1,10 +1,12 @@
 import { ERROR_MESSAGES, SessionLogError } from "../errors";
 import type { TokenUsage } from "../types/context";
 import type { EventLogRecord } from "../types/event-log";
-import type { SessionId, TurnId } from "../types/ids";
-import type { Message } from "../types/message";
+import type { SessionId, ToolCallId, TurnId } from "../types/ids";
+import type { Message, ToolCall } from "../types/message";
 import { SessionEventType } from "../types/session";
 import type {
+  InterruptedToolCall,
+  InterruptedTurnSnapshot,
   SessionEvent,
   SessionHeader,
   SessionMetadata,
@@ -239,6 +241,93 @@ function retractedTurns(records: readonly EventLogRecord<SessionEvent>[]): {
 }
 
 /**
+ * Rebuild the partial conversation of a turn that never reached TurnFinished.
+ * Recorded responses and tool results survive a crash; calls without a result
+ * get a synthetic error so the assistant/tool pairing remains valid.
+ */
+export function reconstructInterruptedTurn(
+  turnId: TurnId,
+  events: readonly SessionEvent[],
+): InterruptedTurnSnapshot | undefined {
+  let prompt: string | undefined;
+  const responses: SessionModelRespondedEvent[] = [];
+  const results = new Map<ToolCallId, SessionToolCompletedEvent>();
+
+  for (const event of events) {
+    switch (event.type) {
+      case SessionEventType.TurnStarted:
+        if (event.turnId === turnId) prompt = event.prompt;
+        break;
+      case SessionEventType.ModelResponded:
+        if (event.turnId === turnId) responses.push(event);
+        break;
+      case SessionEventType.ToolCompleted:
+        if (event.turnId === turnId) {
+          results.set(event.result.callId, event);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (prompt === undefined) return undefined;
+
+  const messages: Message[] = [{ role: "user", content: prompt }];
+  const missingToolCalls: InterruptedToolCall[] = [];
+  const missing = new Set<ToolCallId>();
+
+  for (const response of responses) {
+    const text = response.response.text ?? "";
+    const toolCalls: ToolCall[] = response.response.toolCalls.map((call) => ({
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments,
+    }));
+
+    if (toolCalls.length === 0) {
+      if (text.trim().length === 0) continue;
+      messages.push({ role: "assistant", content: text });
+      continue;
+    }
+
+    messages.push({
+      role: "assistant",
+      ...(text.length > 0 ? { content: text } : {}),
+      toolCalls,
+    });
+
+    for (const call of toolCalls) {
+      const result = results.get(call.id);
+      if (result !== undefined) {
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          content: result.result.content,
+        });
+        continue;
+      }
+
+      messages.push({
+        role: "tool",
+        toolCallId: call.id,
+        content: ERROR_MESSAGES.tools.interruptedBeforeResult,
+      });
+      if (!missing.has(call.id)) {
+        missing.add(call.id);
+        missingToolCalls.push({
+          callId: call.id,
+          name: call.name,
+          step: response.step,
+        });
+      }
+    }
+  }
+
+  return { turnId, messages, missingToolCalls };
+}
+
+/**
  * Rebuild the session view from durable records.
  *
  * Retractions are resolved in a first pass, so an event is excluded even when
@@ -262,6 +351,8 @@ export function replaySession(
   let activeTurnId: TurnId | undefined;
   /** Sequence of the TurnStarted that opened the active turn. */
   let activeTurnSequence: number | undefined;
+  /** Events belonging to the active turn, used to recover from a crash. */
+  let activeTurnEvents: SessionEvent[] = [];
   let lastSequence = 0;
   let expectedSequence = 1;
   /** Per-turn values, including retracted turns, for finish validation. */
@@ -325,6 +416,7 @@ export function replaySession(
         cutoffSequence = undefined;
         activeTurnId = undefined;
         activeTurnSequence = undefined;
+        activeTurnEvents = [];
         break;
 
       case SessionEventType.Compaction:
@@ -342,22 +434,24 @@ export function replaySession(
         ) {
           activeTurnId = undefined;
           activeTurnSequence = undefined;
+          activeTurnEvents = [];
         }
         break;
 
       case SessionEventType.TurnStarted:
         activeTurnId = event.turnId;
         activeTurnSequence = record.sequence;
+        activeTurnEvents = [event];
         break;
 
       case SessionEventType.ModelResponded:
-        if (activeTurnId === event.turnId) {
-          // Pending state is not projected until TurnFinished supplies the
-          // authoritative snapshot, which may be partial for an aborted turn.
-        }
+        // Pending state is not projected until TurnFinished supplies the
+        // authoritative snapshot, but it is retained for crash recovery.
+        if (activeTurnId === event.turnId) activeTurnEvents.push(event);
         break;
 
       case SessionEventType.ToolCompleted:
+        if (activeTurnId === event.turnId) activeTurnEvents.push(event);
         break;
 
       case SessionEventType.TurnFinished:
@@ -373,6 +467,7 @@ export function replaySession(
         }
         activeTurnId = undefined;
         activeTurnSequence = undefined;
+        activeTurnEvents = [];
         break;
 
       default:
@@ -384,6 +479,11 @@ export function replaySession(
     throw new SessionLogError(ERROR_MESSAGES.sessionLog.missingHeader);
   }
 
+  const interruptedTurn =
+    activeTurnId === undefined
+      ? undefined
+      : reconstructInterruptedTurn(activeTurnId, activeTurnEvents);
+
   return omitUndefined({
     sessionId,
     header,
@@ -392,6 +492,7 @@ export function replaySession(
     cutoffSequence,
     messages,
     interruptedTurnId: activeTurnId,
+    interruptedTurn,
     lastSequence,
   });
 }

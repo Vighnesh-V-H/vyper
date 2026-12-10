@@ -69,7 +69,10 @@ export function ToolsScreen(props: ToolsScreenProps) {
           props.config.apiKey === undefined ? theme.warning : theme.success
         } />
         <StatRow label="working dir" value={displayPath(props.config.cwd)} />
-        <StatRow label="context" value="FullHistoryContext · every message" />
+        <StatRow
+          label="context"
+          value={`CompactingContext · ${props.config.contextWindow.toLocaleString()} token window`}
+        />
         <StatRow
           label="tool execution"
           value={

@@ -18,6 +18,7 @@ export interface TuiConfig {
   readonly instructions: string;
   readonly maxSteps: number;
   readonly toolConcurrency: number;
+  readonly contextWindow: number;
   readonly sessionDirectory: string;
   readonly tools: ToolCatalog;
   readonly toolSummaries: readonly ToolSummary[];

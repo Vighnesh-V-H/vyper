@@ -11,7 +11,7 @@ export interface TokenMeter {
   readonly lastInputTokens: number | undefined;
 
   /** Estimate tokens for a list of messages. Fuzzy is fine; consistency matters more than precision. */
-  estimate(messages: Message[]): number;
+  estimate(messages: readonly Message[]): number;
 
   /** Estimate tokens for a bare string, e.g. a system prompt. */
   measureText(text: string): number;

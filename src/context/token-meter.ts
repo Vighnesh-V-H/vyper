@@ -16,6 +16,11 @@ function estimateChars(message: Message): number {
   );
 }
 
+/** Estimate one message in isolation, for budgeted suffix selection. */
+export function estimateMessageTokens(message: Message): number {
+  return Math.ceil(estimateChars(message) / 4);
+}
+
 export class CharTokenMeter implements TokenMeter {
   private _lastInputTokens: number | undefined;
 
@@ -23,10 +28,10 @@ export class CharTokenMeter implements TokenMeter {
     return this._lastInputTokens;
   }
 
-  estimate(messages: Message[]): number {
-    let chars = 0;
-    for (const message of messages) chars += estimateChars(message);
-    return Math.ceil(chars / 4);
+  estimate(messages: readonly Message[]): number {
+    let tokens = 0;
+    for (const message of messages) tokens += estimateMessageTokens(message);
+    return tokens;
   }
 
   measureText(text: string): number {

@@ -275,6 +275,24 @@ export type SessionEventHandlerFor<TType extends SessionEventType> = (
   event: SessionEventOfType<TType>,
 ) => void;
 
+/** A tool call recorded in an interrupted turn that has no result yet. */
+export interface InterruptedToolCall {
+  readonly callId: ToolCallId;
+  readonly name: string;
+  readonly step: number;
+}
+
+/**
+ * Partial state of a turn whose process stopped before TurnFinished. The
+ * messages contain the prompt, every recorded model response, recorded tool
+ * results, and synthetic error results for calls that never completed.
+ */
+export interface InterruptedTurnSnapshot {
+  readonly turnId: TurnId;
+  readonly messages: readonly Message[];
+  readonly missingToolCalls: readonly InterruptedToolCall[];
+}
+
 /** State reconstructed from a durable session log. */
 export interface SessionSnapshot {
   readonly sessionId: SessionId;
@@ -289,11 +307,13 @@ export interface SessionSnapshot {
   /**
    * Last committed conversation, including the partial progress of aborted
    * turns. Turns interrupted by a crash (no TurnFinished) and retracted turns
-   * are excluded.
+   * are excluded from this snapshot; `interruptedTurn` carries their progress.
    */
   readonly messages: readonly Message[];
   /** Set when the log ends between TurnStarted and TurnFinished. */
   readonly interruptedTurnId?: TurnId;
+  /** Reconstructed progress of the interrupted turn, when one exists. */
+  readonly interruptedTurn?: InterruptedTurnSnapshot;
   /** Highest durable sequence number observed. */
   readonly lastSequence: number;
 }

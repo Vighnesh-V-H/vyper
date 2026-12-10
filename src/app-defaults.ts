@@ -1,6 +1,8 @@
 /** Defaults shared by the CLI and TUI composition roots. */
 export const DEFAULT_MODEL = "gemini-2.5-flash";
 export const DEFAULT_STEPS = 12;
+/** Gemini 2.5 Flash input window. Override per deployment with VYPER_CONTEXT_WINDOW. */
+export const DEFAULT_CONTEXT_WINDOW = 1_048_576;
 export const PROVIDER_API_KEY_VARIABLE = "GOOGLE_GENERATIVE_AI_API_KEY";
 
 export const DEFAULT_INSTRUCTIONS = [

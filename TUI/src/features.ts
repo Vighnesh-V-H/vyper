@@ -33,7 +33,7 @@ export const FEATURES: readonly Feature[] = [
     area: "context",
     title: "Replaceable context managers",
     detail:
-      "Full-history and token-window strategies sit behind the same ContextManager contract. The loop never owns context policy.",
+      "Full-history, token-window, and summarizing strategies sit behind the same ContextManager contract. Long chats roll old turns into a summary instead of overflowing the model window.",
   },
   {
     area: "sessions",

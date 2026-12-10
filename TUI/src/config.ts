@@ -7,7 +7,10 @@ import {
   PROVIDER_API_KEY_VARIABLE,
 } from "../../src/app-defaults";
 import { clockTool } from "../../src/tools/builtin/clock";
-import { resolveSessionDirectory } from "../../src/cli";
+import {
+  resolveContextWindow,
+  resolveSessionDirectory,
+} from "../../src/cli";
 import type { ToolDefinition } from "../../src/types/tools";
 import { preview } from "./format";
 import type { ToolSummary, TuiConfig } from "./types";
@@ -54,6 +57,7 @@ export function loadTuiConfig(): TuiConfig {
     instructions: INSTRUCTIONS,
     maxSteps: DEFAULT_STEPS,
     toolConcurrency: 1,
+    contextWindow: resolveContextWindow(process.env.VYPER_CONTEXT_WINDOW),
     sessionDirectory: resolveSessionDirectory(
       process.cwd(),
       process.env.VYPER_SESSION_DIR,

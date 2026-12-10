@@ -20,6 +20,7 @@ function testConfig(): TuiConfig {
     instructions: "test instructions",
     maxSteps: 4,
     toolConcurrency: 1,
+    contextWindow: 128_000,
     sessionDirectory: "/tmp/vyper-sessions",
     tools,
     toolSummaries: [
