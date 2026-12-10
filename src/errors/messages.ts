@@ -149,6 +149,24 @@ export const ERROR_MESSAGES = {
     sensitivePathBlocked: "Access to a credential or sensitive configuration path is blocked",
     deleteSymlinkNotAllowed: "Deleting symbolic links is not allowed",
     deleteRegularFileOnly: "Only regular files can be deleted",
+    fileNotFound: (path: string): string => `File not found: ${path}`,
+    writeSymlinkNotAllowed: "Writing through symbolic links is not allowed",
+    writeRegularFileOnly: "Only regular files can be written",
+    parentDirectoryMissing: "Parent directory does not exist",
+    parentNotDirectory: "Parent path is not a directory",
+    contentMustBeString: "content must be a string",
+    contentExceedsMaxBytes: (maxBytes: number): string =>
+      `content exceeds the ${maxBytes}-byte write limit`,
+    oldStringMustBeString: "oldString must be a string",
+    oldStringMustBeNonEmptyString: "oldString must be a non-empty string",
+    newStringMustBeString: "newString must be a string",
+    replaceAllMustBeBoolean: "replaceAll must be a boolean",
+    editNoChange: "oldString and newString are identical; nothing to replace",
+    editOldStringNotFound: "oldString was not found in the file",
+    editOldStringNotUnique: (count: number): string =>
+      `oldString occurs ${count} times; provide a unique oldString or set replaceAll to true`,
+    editedFileExceedsMaxBytes: (maxBytes: number): string =>
+      `edited file would exceed the ${maxBytes}-byte write limit`,
     fileExceedsMaxBytes: (maxBytes: number): string =>
       `File exceeds the ${maxBytes}-byte read limit`,
     patternMustBeString: "pattern must be a string",

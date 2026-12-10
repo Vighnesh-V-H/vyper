@@ -68,6 +68,8 @@ export type {
   SandboxCommandPlan,
 } from "./tools/sandboxed-command";
 export { read } from "./tools/builtin/read";
+export { write } from "./tools/builtin/write";
+export { edit } from "./tools/builtin/edit";
 export { deleteFile } from "./tools/builtin/delete";
 export { grep } from "./tools/builtin/grep";
 export { bash, createBashTool, parseCommandArguments } from "./tools/builtin/bash";

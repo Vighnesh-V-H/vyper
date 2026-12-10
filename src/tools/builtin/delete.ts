@@ -1,6 +1,6 @@
 import type { JsonObjectSchema, JsonSchemaValue } from "../../types/json-schema";
-import { ERROR_MESSAGES, ToolInputError } from "../../errors";
-import { requiredNonBlankString, readArguments } from "../arguments";
+import { ERROR_MESSAGES } from "../../errors";
+import { readArguments, requiredToolPath } from "../arguments";
 import { defineTool } from "../define-tool";
 import { deleteWorkingFile } from "../file-access";
 
@@ -17,22 +17,16 @@ const parameters = {
 } as const satisfies JsonObjectSchema;
 
 type DeleteArgs = JsonSchemaValue<typeof parameters>;
-const MAX_DELETE_PATH_LENGTH = 500;
 
 function parse(input: unknown): DeleteArgs {
   const value = readArguments(input);
-  const path = requiredNonBlankString(
-    value,
-    "path",
-    ERROR_MESSAGES.tools.pathMustBeNonEmptyString,
-  );
-  if (path.length > MAX_DELETE_PATH_LENGTH) {
-    throw new ToolInputError(ERROR_MESSAGES.tools.pathTooLong(MAX_DELETE_PATH_LENGTH));
-  }
-  if (/[\u0000-\u001f\u007f]/.test(path)) {
-    throw new ToolInputError(ERROR_MESSAGES.tools.pathContainsControlCharacters);
-  }
-  return { path };
+  return {
+    path: requiredToolPath(
+      value,
+      "path",
+      ERROR_MESSAGES.tools.pathMustBeNonEmptyString,
+    ),
+  };
 }
 
 export const deleteFile = defineTool({

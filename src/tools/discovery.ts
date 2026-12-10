@@ -2,8 +2,10 @@ import { ConfigurationError, ERROR_MESSAGES } from "../errors";
 import type { ToolDefinition } from "../types/tools";
 import { bash } from "./builtin/bash";
 import { deleteFile } from "./builtin/delete";
+import { edit } from "./builtin/edit";
 import { grep } from "./builtin/grep";
 import { read } from "./builtin/read";
+import { write } from "./builtin/write";
 import { ToolRegistry } from "./registry";
 
 /**
@@ -14,12 +16,14 @@ import { ToolRegistry } from "./registry";
 export const builtinTools: readonly ToolDefinition[] = Object.freeze([
   read,
   grep,
+  write,
+  edit,
   bash,
   deleteFile,
 ]);
 
 export interface ToolDiscoveryOptions {
-  /** Include the first-party read/grep/bash/delete tools. Defaults to true. */
+  /** Include the first-party read/grep/write/edit/bash/delete tools. Defaults to true. */
   readonly builtins?: boolean;
   /** Application or plugin tools, considered after built-ins. */
   readonly tools?: Iterable<ToolDefinition>;
