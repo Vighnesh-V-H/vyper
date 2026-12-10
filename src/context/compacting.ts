@@ -29,8 +29,9 @@ export interface CompactingContextOptions {
   /** Injectable meter for deterministic tests. Defaults to CharTokenMeter. */
   readonly meter?: TokenMeter;
   /**
-   * Largest history chunk sent to one summarizer call. Defaults to a quarter
-   * of the input budget. Older chunks are folded into the running summary.
+   * Largest history chunk sent to one summarizer call. Defaults to the
+   * summarizer's declared input limit or a quarter of the input budget,
+   * whichever is smaller. Older chunks are folded into the running summary.
    */
   readonly summaryInputTokens?: number;
 }
@@ -64,6 +65,7 @@ function requireNonNegativeInteger(
 function normalizeBudget(
   budget: ContextBudget,
   summaryInputTokens: number | undefined,
+  declaredSummaryInputTokens: number | undefined,
 ): NormalizedBudget {
   if (!budget || typeof budget !== "object") {
     throw new ConfigurationError(ERROR_MESSAGES.context.budgetDoesNotFit);
@@ -92,8 +94,15 @@ function normalizeBudget(
       ERROR_MESSAGES.context.compactThresholdMustBeFraction,
     );
   }
-  const thresholdTokens = Math.floor(contextWindow * compactThreshold);
-  if (thresholdTokens <= reserveTokens) {
+  const requestedThreshold = Math.floor(contextWindow * compactThreshold);
+  // A large reserve can push the requested threshold past the real input
+  // budget. Compacting only after that point would return history that already
+  // eats the space reserved for the next answer.
+  const thresholdTokens = Math.min(
+    requestedThreshold,
+    availableInputTokens,
+  );
+  if (thresholdTokens <= 0) {
     throw new ConfigurationError(ERROR_MESSAGES.context.budgetDoesNotFit);
   }
 
@@ -106,9 +115,18 @@ function normalizeBudget(
     thresholdTokens,
   );
 
+  const defaultSummaryBudget = Math.max(
+    1,
+    Math.floor(availableInputTokens * 0.25),
+  );
   const summaryBudget =
     summaryInputTokens === undefined
-      ? Math.max(1, Math.floor(availableInputTokens * 0.25))
+      ? Math.min(
+          defaultSummaryBudget,
+          isPositiveInteger(declaredSummaryInputTokens)
+            ? declaredSummaryInputTokens
+            : defaultSummaryBudget,
+        )
       : requirePositiveInteger(
           summaryInputTokens,
           ERROR_MESSAGES.context.summaryInputTokensMustBePositiveInteger,
@@ -120,6 +138,10 @@ function normalizeBudget(
     keepRecentTokens,
     summaryInputTokens: Math.min(summaryBudget, availableInputTokens),
   };
+}
+
+function isPositiveInteger(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value > 0;
 }
 
 /**
@@ -152,6 +174,7 @@ export class CompactingContext implements ContextManager {
     this.#budget = normalizeBudget(
       options.budget,
       options.summaryInputTokens,
+      options.summarizer.maxInputTokens,
     );
   }
 

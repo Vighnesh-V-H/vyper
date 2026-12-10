@@ -117,6 +117,12 @@ export interface SummarizeResult {
 }
 
 export interface Summarizer {
+  /**
+   * Largest prompt the summarizer can inspect in one call, when it declares a
+   * limit. Context managers may use this to size their own chunks.
+   */
+  readonly maxInputTokens?: number;
+
   summarize(input: SummarizeInput): Promise<SummarizeResult>;
 }
 

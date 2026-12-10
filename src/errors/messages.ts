@@ -147,6 +147,11 @@ export const ERROR_MESSAGES = {
       "CompactingContext summarizer must provide summarize()",
     summaryInputTokensMustBePositiveInteger:
       "CompactingContext summaryInputTokens must be a positive integer",
+    summarizerInputBudgetTooSmall: (
+      minimum: number,
+      max: number,
+    ): string =>
+      `Summarizer input budget is too small: needs at least ${minimum} tokens, but only ${max} are available`,
     summarizerReturnedEmptySummary:
       "Context summarizer returned an empty summary",
     summarizationFailed: (detail: string): string =>

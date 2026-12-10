@@ -49,10 +49,12 @@ checkpoint instead of discarding the turn. Set
 
 The CLI and TUI use `CompactingContext`. When the conversation approaches the
 model window, the oldest turns are folded into a running summary while recent
-turns stay verbatim. Compaction keeps assistant/tool pairs intact and fails
-explicitly if even the summary cannot fit. This replaces the earlier choice
-between silently dropping old turns (`WindowedContext`) and eventually
-overflowing the provider with full history.
+turns stay verbatim. Oversized history is summarized in sequential, bounded
+chunks so no part of it is silently truncated before the model sees it.
+Compaction keeps assistant/tool pairs intact and fails explicitly if even the
+summary cannot fit. This replaces the earlier choice between silently dropping
+old turns (`WindowedContext`) and eventually overflowing the provider with full
+history.
 
 - `VYPER_CONTEXT_WINDOW` overrides the model context window (default 1,048,576
   tokens for Gemini 2.5 Flash).

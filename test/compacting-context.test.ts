@@ -20,7 +20,10 @@ import type {
 class RecordingSummarizer implements Summarizer {
   readonly calls: SummarizeInput[] = [];
 
-  constructor(private readonly summary = "condensed history") {}
+  constructor(
+    private readonly summary = "condensed history",
+    readonly maxInputTokens?: number,
+  ) {}
 
   async summarize(input: SummarizeInput): Promise<SummarizeResult> {
     this.calls.push(input);
@@ -57,6 +60,43 @@ describe("CompactingContext", () => {
     expect(prepared.compacted).toBe(false);
     expect(prepared.messages).toEqual(messages);
     expect(summarizer.calls).toHaveLength(0);
+  });
+
+  test("does not return history that consumes the reserved answer space", async () => {
+    const summarizer = new RecordingSummarizer("short summary");
+    const context = new CompactingContext({
+      budget: { contextWindow: 1_000, reserveTokens: 400 },
+      summarizer,
+    });
+    const messages = history(12);
+    const tokens = new CharTokenMeter().estimate(messages);
+
+    expect(tokens).toBeGreaterThan(600);
+    expect(tokens).toBeLessThanOrEqual(900);
+
+    const prepared = await context.prepare({ messages });
+
+    expect(prepared.compacted).toBe(true);
+    expect(prepared.tokensEstimated).toBeLessThanOrEqual(600);
+    expect(summarizer.calls.length).toBeGreaterThan(0);
+  });
+
+  test("sizes summary chunks to the summarizer's declared input limit", async () => {
+    const summarizer = new RecordingSummarizer("condensed history", 100);
+    const context = new CompactingContext({
+      budget: { contextWindow: 5_000, compactThreshold: 0.2 },
+      summarizer,
+    });
+    const messages = history(20);
+    const meter = new CharTokenMeter();
+
+    const prepared = await context.prepare({ messages });
+
+    expect(prepared.compacted).toBe(true);
+    expect(summarizer.calls.length).toBeGreaterThan(1);
+    for (const call of summarizer.calls) {
+      expect(meter.estimate(call.messages)).toBeLessThanOrEqual(100);
+    }
   });
 
   test("summarizes old turns and keeps recent history under the window", async () => {
@@ -204,7 +244,51 @@ describe("CompactingContext", () => {
 });
 
 describe("ModelSummarizer", () => {
-  test("sends a bounded transcript and carries the previous summary", async () => {
+  test("splits oversized transcripts instead of dropping their middle", async () => {
+    const requests: ModelRequest[] = [];
+    const model: Model = {
+      async generate(input): Promise<ModelResponse> {
+        requests.push(input);
+        return { text: `summary ${requests.length}`, toolCalls: [] };
+      },
+    };
+    const summarizer = new ModelSummarizer({
+      model,
+      maxInputTokens: 300,
+    });
+    const messages: Message[] = [
+      { role: "user", content: `alpha ${"a".repeat(600)}` },
+      { role: "assistant", content: `beta ${"b".repeat(600)}` },
+      { role: "user", content: `gamma ${"c".repeat(600)}` },
+    ];
+    const meter = new CharTokenMeter();
+
+    const result = await summarizer.summarize({
+      messages,
+      previousSummary: `earlier decisions ${"p".repeat(400)} previous summary end`,
+    });
+
+    expect(requests.length).toBeGreaterThan(1);
+    expect(result.summary).toBe(`summary ${requests.length}`);
+    const prompts = requests
+      .map((request) => request.messages[1])
+      .map((message) => (message?.role === "user" ? message.content : ""))
+      .join("\n");
+    expect(prompts).toContain("alpha");
+    expect(prompts).toContain("beta");
+    expect(prompts).toContain("gamma");
+    expect(prompts).toContain("earlier decisions");
+    expect(prompts).toContain("previous summary end");
+    expect(prompts).toContain("Previous summary:");
+    expect(prompts).not.toContain("[earlier summary clipped]");
+    for (const request of requests) {
+      expect(request.tools).toEqual([]);
+      expect(request.messages[0]?.role).toBe("system");
+      expect(meter.estimate(request.messages)).toBeLessThanOrEqual(300);
+    }
+  });
+
+  test("sends a single request when the transcript fits", async () => {
     const requests: ModelRequest[] = [];
     const model: Model = {
       async generate(input): Promise<ModelResponse> {
@@ -214,27 +298,22 @@ describe("ModelSummarizer", () => {
     };
     const summarizer = new ModelSummarizer({
       model,
-      maxInputTokens: 200,
+      maxInputTokens: 1_000,
     });
 
     const result = await summarizer.summarize({
-      messages: [
-        { role: "user", content: `old ${"x".repeat(4_000)}` },
-        { role: "assistant", content: "answer" },
-      ],
+      messages: [{ role: "user", content: "short question" }],
       previousSummary: "earlier decisions",
     });
 
     expect(result.summary).toBe("merged summary");
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.tools).toEqual([]);
-    expect(requests[0]?.messages[0]?.role).toBe("system");
     const prompt = requests[0]?.messages[1];
     expect(prompt?.role).toBe("user");
     if (prompt?.role === "user") {
       expect(prompt.content).toContain("Previous summary:");
       expect(prompt.content).toContain("earlier decisions");
-      expect(prompt.content.length).toBeLessThanOrEqual(800);
+      expect(prompt.content).toContain("short question");
     }
   });
 });
