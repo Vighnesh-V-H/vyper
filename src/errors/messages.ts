@@ -154,6 +154,8 @@ export const ERROR_MESSAGES = {
       `Summarizer input budget is too small: needs at least ${minimum} tokens, but only ${max} are available`,
     summarizerReturnedEmptySummary:
       "Context summarizer returned an empty summary",
+    summaryCompressionFailed: (estimated: number, max: number): string =>
+      `Context summarizer could not compress its summary below ${max} tokens (still ${estimated})`,
     summarizationFailed: (detail: string): string =>
       `Context summarization failed: ${detail}`,
     summaryExceedsBudget: (available: number, estimated: number): string =>

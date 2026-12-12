@@ -23,12 +23,21 @@ const DEFAULT_SUMMARY_INSTRUCTIONS = [
 const DEFAULT_MAX_INPUT_TOKENS = 32_000;
 const PROMPT_HEADER = "Conversation to summarize:\n";
 const PREVIOUS_HEADER = "Previous summary:\n";
-const CLIP_MARKER = "\n... [earlier summary clipped] ...\n";
+const COMPRESS_HEADER = [
+  "Compress this summary further.",
+  "Preserve goals, decisions, constraints, file paths, commands, important",
+  "tool results, changes already made, and unresolved work.",
+  "Return only the compressed summary.",
+].join(" ");
 const SUMMARY_BUDGET_FRACTION = 0.25;
+const MAX_SUMMARY_COMPRESSION_ATTEMPTS = 2;
 
 export interface ModelSummarizerOptions {
   readonly model: Model;
-  /** Overrides the built-in summarization instructions. */
+  /**
+   * Replaces the built-in summarization instructions. The summary-length
+   * bound used for oversized-summary retries is still appended.
+   */
   readonly instructions?: string;
   /** Bound for one summarization request. Defaults to 32k tokens. */
   readonly maxInputTokens?: number;
@@ -123,95 +132,11 @@ function takeChunk(
   return { text: text.slice(0, end), rest: text.slice(end) };
 }
 
-/**
- * Bound a model-generated summary before putting it back into the next request.
- * Raw conversation and the caller's previous summary are never clipped this
- * way; only the rolling summary is reduced when the model returns something
- * unexpectedly large.
- */
-function clipText(
-  text: string,
-  maxTokens: number,
-  meter: TokenMeter,
-): string {
-  if (maxTokens <= 0) return "";
-  if (meter.measureText(text) <= maxTokens) return text;
-
-  const markerTokens = meter.measureText(CLIP_MARKER);
-  if (maxTokens <= markerTokens + 2) {
-    return text.slice(
-      0,
-      safePrefixLength(text, fitPrefixLength(text, maxTokens, meter)),
-    );
-  }
-
-  const bodyBudget = maxTokens - markerTokens;
-  const headBudget = Math.max(1, Math.floor(bodyBudget * 0.6));
-  const tailBudget = Math.max(1, bodyBudget - headBudget);
-  const headLength = safePrefixLength(
-    text,
-    fitPrefixLength(text, headBudget, meter),
-  );
-  const tailStart = safeSuffixStart(
-    text,
-    fitSuffixStart(text, tailBudget, meter),
-  );
-  if (headLength >= tailStart) {
-    return text.slice(
-      0,
-      safePrefixLength(text, fitPrefixLength(text, maxTokens, meter)),
-    );
-  }
-  return `${text.slice(0, headLength)}${CLIP_MARKER}${text.slice(tailStart)}`;
-}
-
-function fitPrefixLength(
-  text: string,
-  maxTokens: number,
-  meter: TokenMeter,
-): number {
-  if (maxTokens <= 0) return 0;
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (meter.measureText(text.slice(0, mid)) <= maxTokens) low = mid;
-    else high = mid - 1;
-  }
-  return low;
-}
-
-function fitSuffixStart(
-  text: string,
-  maxTokens: number,
-  meter: TokenMeter,
-): number {
-  if (maxTokens <= 0) return text.length;
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (meter.measureText(text.slice(text.length - mid)) <= maxTokens) {
-      low = mid;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return text.length - low;
-}
-
 function safePrefixLength(text: string, length: number): number {
   if (length <= 0) return 0;
   if (length >= text.length) return text.length;
   const code = text.charCodeAt(length - 1);
   return code >= 0xd800 && code <= 0xdbff ? length - 1 : length;
-}
-
-function safeSuffixStart(text: string, start: number): number {
-  if (start <= 0) return 0;
-  if (start >= text.length) return text.length;
-  const code = text.charCodeAt(start);
-  return code >= 0xdc00 && code <= 0xdfff ? start + 1 : start;
 }
 
 function preferredBoundary(text: string, maxEnd: number): number {
@@ -258,14 +183,17 @@ export class ModelSummarizer implements Summarizer {
 
     this.maxInputTokens = maxInputTokens;
     this.#model = options.model;
-    this.#instructions =
-      options.instructions ?? DEFAULT_SUMMARY_INSTRUCTIONS;
     this.#meter = options.meter ?? new CharTokenMeter();
-    this.#systemTokens = this.#meter.measureText(this.#instructions);
     this.#summaryBudgetTokens = Math.max(
       1,
       Math.floor(maxInputTokens * SUMMARY_BUDGET_FRACTION),
     );
+    const baseInstructions =
+      options.instructions ?? DEFAULT_SUMMARY_INSTRUCTIONS;
+    this.#instructions =
+      `${baseInstructions}\nKeep each summary at most roughly ` +
+      `${this.#summaryBudgetTokens} tokens.`;
+    this.#systemTokens = this.#meter.measureText(this.#instructions);
 
     const minimumPromptTokens =
       this.#systemTokens +
@@ -311,18 +239,14 @@ export class ModelSummarizer implements Summarizer {
     let runningSummary: string | undefined;
     let remaining = transcript;
     while (remaining.length > 0) {
-      const shownSummary =
-        runningSummary === undefined
-          ? undefined
-          : clipText(
-              runningSummary,
-              this.#summaryBudgetTokens,
-              this.#meter,
-            );
+      if (runningSummary !== undefined) {
+        runningSummary = await this.#boundSummary(runningSummary, signal);
+      }
+
       const prefix =
-        shownSummary === undefined
+        runningSummary === undefined
           ? PROMPT_HEADER
-          : `${PREVIOUS_HEADER}${shownSummary}\n\n${PROMPT_HEADER}`;
+          : `${PREVIOUS_HEADER}${runningSummary}\n\n${PROMPT_HEADER}`;
       const promptBudget = this.maxInputTokens - this.#systemTokens;
       if (this.#meter.measureText(prefix) >= promptBudget) {
         throw new ContextError(
@@ -339,24 +263,85 @@ export class ModelSummarizer implements Summarizer {
         promptBudget,
         this.#meter,
       );
-      const response = await this.#model.generate({
-        messages: [
-          { role: "system", content: this.#instructions },
-          { role: "user", content: `${prefix}${chunk.text}` },
-        ],
-        tools: [],
-        ...(signal === undefined ? {} : { signal }),
-      });
-      const summary = response.text?.trim() ?? "";
-      if (summary.length === 0) {
-        throw new ContextError(
-          ERROR_MESSAGES.context.summarizerReturnedEmptySummary,
-        );
-      }
-      runningSummary = summary;
+      runningSummary = await this.#generate(
+        `${prefix}${chunk.text}`,
+        signal,
+      );
       remaining = chunk.rest;
     }
 
+    if (runningSummary !== undefined) {
+      runningSummary = await this.#boundSummary(runningSummary, signal);
+    }
     return { summary: runningSummary ?? "" };
+  }
+
+  /**
+   * Keep the rolling summary small enough to send with the next chunk. If the
+   * model produced too much text, summarize it again; never slice it, because
+   * the removed middle may contain the only record of a decision.
+   */
+  async #boundSummary(
+    summary: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    let current = summary;
+    for (
+      let attempt = 0;
+      attempt < MAX_SUMMARY_COMPRESSION_ATTEMPTS;
+      attempt += 1
+    ) {
+      const tokens = this.#meter.measureText(current);
+      if (tokens <= this.#summaryBudgetTokens) return current;
+      current = await this.#compressSummary(current, signal);
+    }
+
+    const tokens = this.#meter.measureText(current);
+    if (tokens <= this.#summaryBudgetTokens) return current;
+    throw new ContextError(
+      ERROR_MESSAGES.context.summaryCompressionFailed(
+        tokens,
+        this.#summaryBudgetTokens,
+      ),
+    );
+  }
+
+  async #compressSummary(
+    summary: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    const prompt = `${COMPRESS_HEADER}\n\n${summary}`;
+    const promptBudget = this.maxInputTokens - this.#systemTokens;
+    const estimated = this.#meter.measureText(prompt);
+    if (estimated > promptBudget) {
+      throw new ContextError(
+        ERROR_MESSAGES.context.summarizerInputBudgetTooSmall(
+          estimated,
+          promptBudget,
+        ),
+      );
+    }
+    return this.#generate(prompt, signal);
+  }
+
+  async #generate(
+    prompt: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    const response = await this.#model.generate({
+      messages: [
+        { role: "system", content: this.#instructions },
+        { role: "user", content: prompt },
+      ],
+      tools: [],
+      ...(signal === undefined ? {} : { signal }),
+    });
+    const summary = response.text?.trim() ?? "";
+    if (summary.length === 0) {
+      throw new ContextError(
+        ERROR_MESSAGES.context.summarizerReturnedEmptySummary,
+      );
+    }
+    return summary;
   }
 }

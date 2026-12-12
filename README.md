@@ -50,7 +50,9 @@ checkpoint instead of discarding the turn. Set
 The CLI and TUI use `CompactingContext`. When the conversation approaches the
 model window, the oldest turns are folded into a running summary while recent
 turns stay verbatim. Oversized history is summarized in sequential, bounded
-chunks so no part of it is silently truncated before the model sees it.
+chunks so no part of it is silently truncated before the model sees it. If a
+generated summary is still too large, it is summarized again rather than
+sliced; the run fails explicitly if it cannot be compressed within the budget.
 Compaction keeps assistant/tool pairs intact and fails explicitly if even the
 summary cannot fit. This replaces the earlier choice between silently dropping
 old turns (`WindowedContext`) and eventually overflowing the provider with full

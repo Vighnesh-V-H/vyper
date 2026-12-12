@@ -288,6 +288,80 @@ describe("ModelSummarizer", () => {
     }
   });
 
+  test("re-summarizes an oversized running summary instead of slicing it", async () => {
+    const requests: ModelRequest[] = [];
+    const hugeSummary = `huge start ${"s".repeat(2_000)} huge end`;
+    const model: Model = {
+      async generate(input): Promise<ModelResponse> {
+        requests.push(input);
+        return {
+          text: requests.length === 1 ? hugeSummary : "compact summary",
+          toolCalls: [],
+        };
+      },
+    };
+    const summarizer = new ModelSummarizer({
+      model,
+      maxInputTokens: 1_000,
+    });
+    const messages: Message[] = [
+      { role: "user", content: "a".repeat(4_000) },
+      { role: "assistant", content: "b".repeat(4_000) },
+    ];
+    const meter = new CharTokenMeter();
+
+    const result = await summarizer.summarize({ messages });
+
+    expect(result.summary).toBe("compact summary");
+    const system = requests[0]?.messages[0];
+    expect(system?.role).toBe("system");
+    if (system?.role === "system") {
+      expect(system.content).toContain("at most roughly");
+    }
+    const compression = requests
+      .map((request) => request.messages[1])
+      .find(
+        (message) =>
+          message?.role === "user" &&
+          message.content.includes("Compress this summary"),
+      );
+    expect(compression?.role).toBe("user");
+    if (compression?.role === "user") {
+      expect(compression.content).toContain("huge start");
+      expect(compression.content).toContain("huge end");
+    }
+    const prompts = requests
+      .map((request) => request.messages[1])
+      .map((message) => (message?.role === "user" ? message.content : ""))
+      .join("\n");
+    expect(prompts).toContain("compact summary");
+    for (const request of requests) {
+      expect(meter.estimate(request.messages)).toBeLessThanOrEqual(1_000);
+    }
+  });
+
+  test("fails explicitly when a summary cannot be compressed", async () => {
+    const hugeSummary = `huge ${"s".repeat(2_000)}`;
+    const model: Model = {
+      async generate(): Promise<ModelResponse> {
+        return { text: hugeSummary, toolCalls: [] };
+      },
+    };
+    const summarizer = new ModelSummarizer({
+      model,
+      maxInputTokens: 1_000,
+    });
+
+    await expect(
+      summarizer.summarize({
+        messages: [
+          { role: "user", content: "a".repeat(4_000) },
+          { role: "assistant", content: "b".repeat(4_000) },
+        ],
+      }),
+    ).rejects.toThrow(/could not compress its summary/i);
+  });
+
   test("sends a single request when the transcript fits", async () => {
     const requests: ModelRequest[] = [];
     const model: Model = {
