@@ -186,6 +186,8 @@ export { SessionEventType } from "./session";
 export type {
   ChatAgent,
   CompactionEntry,
+  InterruptedToolCall,
+  InterruptedTurnSnapshot,
   MetadataChanged,
   PersistedModelResponse,
   PersistedToolCall,

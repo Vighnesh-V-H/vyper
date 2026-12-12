@@ -5,8 +5,14 @@ import { resolve } from "node:path";
 import { Agent } from "./agent/agent";
 import { ChatSession } from "./session/chat";
 import { awaitApprovalAnswer } from "./cli-approval";
-import { FullHistoryContext } from "./context/full-history";
-import { ERROR_MESSAGES, MissingApiKeyError, errorMessage } from "./errors";
+import { CompactingContext } from "./context/compacting";
+import { ModelSummarizer } from "./context/model-summarizer";
+import {
+  ConfigurationError,
+  ERROR_MESSAGES,
+  MissingApiKeyError,
+  errorMessage,
+} from "./errors";
 import { FileEventLog } from "./event-log/file";
 import { GeminiModel } from "./providers/gemini";
 import { SessionEventCodec } from "./session/codec";
@@ -19,6 +25,7 @@ import { asSessionId } from "./types/ids";
 import type { SessionEvent } from "./types/session";
 import type { ToolApprovalProvider } from "./types/tools";
 import {
+  DEFAULT_CONTEXT_WINDOW,
   DEFAULT_INSTRUCTIONS,
   DEFAULT_MODEL,
   DEFAULT_STEPS,
@@ -72,12 +79,17 @@ export async function main(): Promise<void> {
   const prompt = process.argv.slice(2).join(" ").trim();
   const model = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
   const instructions = DEFAULT_INSTRUCTIONS;
+  const contextWindow = resolveContextWindow(process.env.VYPER_CONTEXT_WINDOW);
+  const modelClient = new GeminiModel({ apiKey, model });
 
   const agent = new Agent({
-    model: new GeminiModel({ apiKey, model }),
+    model: modelClient,
     instructions,
     tools: createToolRegistry({ tools: [clockTool] }),
-    context: new FullHistoryContext(),
+    context: new CompactingContext({
+      budget: { contextWindow },
+      summarizer: new ModelSummarizer({ model: modelClient }),
+    }),
     cwd: process.cwd(),
     maxSteps: DEFAULT_STEPS,
     approvalProvider: consoleApprovalProvider,
@@ -106,8 +118,9 @@ export async function main(): Promise<void> {
       instructions,
       cwd: process.cwd(),
       appConfig: {
+        contextStrategy: "compacting-summary",
+        contextWindow,
         maxSteps: DEFAULT_STEPS,
-        preserveFullHistory: true,
       },
     });
     const chat = await ChatSession.open({ agent, session });
@@ -146,6 +159,19 @@ export function createPromptSessionId(
     .slice(0, 48)
     .replace(/-+$/g, "");
   return `${slug || "chat"}-${timestamp}-${randomUUID().slice(0, 8)}`;
+}
+
+/** Read the deployment's model context window, defaulting to Gemini Flash's. */
+export function resolveContextWindow(override: string | undefined): number {
+  const configured = override?.trim();
+  if (!configured) return DEFAULT_CONTEXT_WINDOW;
+  const value = Number(configured);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new ConfigurationError(
+      ERROR_MESSAGES.context.contextWindowMustBePositiveInteger,
+    );
+  }
+  return value;
 }
 
 /**

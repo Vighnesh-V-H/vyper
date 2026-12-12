@@ -133,12 +133,41 @@ export const ERROR_MESSAGES = {
       "ContextManager.prepare() returned a non-string system prompt",
     invalidMessages: (detail: string): string =>
       `ContextManager.prepare() returned invalid messages: ${detail}`,
+    contextWindowMustBePositiveInteger:
+      "ContextBudget.contextWindow must be a positive integer",
+    reserveTokensMustBeNonNegativeInteger:
+      "ContextBudget.reserveTokens must be a non-negative integer",
+    keepRecentTokensMustBeNonNegativeInteger:
+      "ContextBudget.keepRecentTokens must be a non-negative integer",
+    compactThresholdMustBeFraction:
+      "ContextBudget.compactThreshold must be greater than 0 and at most 1",
+    budgetDoesNotFit:
+      "ContextBudget.reserveTokens must leave room for the conversation",
+    summarizerMustProvideSummarize:
+      "CompactingContext summarizer must provide summarize()",
+    summaryInputTokensMustBePositiveInteger:
+      "CompactingContext summaryInputTokens must be a positive integer",
+    summarizerInputBudgetTooSmall: (
+      minimum: number,
+      max: number,
+    ): string =>
+      `Summarizer input budget is too small: needs at least ${minimum} tokens, but only ${max} are available`,
+    summarizerReturnedEmptySummary:
+      "Context summarizer returned an empty summary",
+    summaryCompressionFailed: (estimated: number, max: number): string =>
+      `Context summarizer could not compress its summary below ${max} tokens (still ${estimated})`,
+    summarizationFailed: (detail: string): string =>
+      `Context summarization failed: ${detail}`,
+    summaryExceedsBudget: (available: number, estimated: number): string =>
+      `Compacted summary needs ${estimated} tokens, but only ${available} are available`,
   },
 
   // Tools
   tools: {
     argumentsMustBeObject: "Arguments must be an object",
     executionCancelled: "Tool execution cancelled",
+    interruptedBeforeResult:
+      "Tool execution was interrupted before a result was recorded.",
     pathMustBeNonEmptyString: "path must be a non-empty string",
     pathTooLong: (maxLength: number): string =>
       `path must be at most ${maxLength} characters`,

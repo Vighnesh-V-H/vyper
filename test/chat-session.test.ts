@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ERROR_MESSAGES } from "../src/errors";
 import { FileEventLog } from "../src/event-log/file";
 import { MemoryEventLog } from "../src/event-log/memory";
 import { SessionEventCodec } from "../src/session/codec";
@@ -560,7 +561,84 @@ describe("persisted ChatSession", () => {
     }
   });
 
-  test("retracts a turn interrupted by a previous process", async () => {
+  test("recovers the recorded progress of a turn interrupted by a previous process", async () => {
+    const { session } = await openSession();
+    const turnId = asTurnId("stale-turn");
+    const completedCall = asToolCallId("call-complete");
+    const missingCall = asToolCallId("call-missing");
+    await session.append({
+      type: SessionEventType.TurnStarted,
+      turnId,
+      prompt: "unfinished",
+    });
+    await session.append({
+      type: SessionEventType.ModelResponded,
+      turnId,
+      step: 1,
+      response: {
+        text: "",
+        toolCalls: [
+          { id: completedCall, name: "read", arguments: { path: "a.ts" } },
+          { id: missingCall, name: "read", arguments: { path: "b.ts" } },
+        ],
+      },
+    });
+    await session.append({
+      type: SessionEventType.ToolCompleted,
+      turnId,
+      step: 1,
+      result: {
+        callId: completedCall,
+        name: "read",
+        content: "file contents",
+        isError: false,
+        durationMs: 4,
+      },
+    });
+    await session.flush();
+
+    const chat = await ChatSession.open({
+      agent: scriptedAgent([]),
+      session,
+    });
+    const recovered: Message[] = [
+      { role: "user", content: "unfinished" },
+      {
+        role: "assistant",
+        toolCalls: [
+          { id: completedCall, name: "read", arguments: { path: "a.ts" } },
+          { id: missingCall, name: "read", arguments: { path: "b.ts" } },
+        ],
+      },
+      {
+        role: "tool",
+        toolCallId: completedCall,
+        content: "file contents",
+      },
+      {
+        role: "tool",
+        toolCallId: missingCall,
+        content: ERROR_MESSAGES.tools.interruptedBeforeResult,
+      },
+    ];
+    expect(chat.messages).toEqual(recovered);
+
+    const snapshot = await session.snapshot();
+    expect(snapshot.interruptedTurnId).toBeUndefined();
+    expect(snapshot.messages).toEqual(recovered);
+    const records = await collect(session.read());
+    expect(records.at(-1)?.event.type).toBe(SessionEventType.TurnFinished);
+    expect(
+      records.some(
+        (record) =>
+          record.event.type === SessionEventType.ToolCompleted &&
+          record.event.result.callId === missingCall &&
+          record.event.result.isError,
+      ),
+    ).toBe(true);
+  });
+
+  test("can retract an interrupted turn when recovery is disabled", async () => {
     const { session } = await openSession();
     await session.append({
       type: SessionEventType.TurnStarted,
@@ -572,6 +650,7 @@ describe("persisted ChatSession", () => {
     const chat = await ChatSession.open({
       agent: scriptedAgent([]),
       session,
+      recoverInterruptedTurns: false,
     });
     expect(chat.messages).toEqual([]);
 

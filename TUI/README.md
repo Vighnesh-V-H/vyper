@@ -1,8 +1,9 @@
 # Vyper TUI
 
 A compact OpenTUI + React front end for the existing harness. It does not
-reimplement the agent: chat uses `Agent`, the tool registry, `FullHistoryContext`,
-`GeminiModel`, and prompt-named `ChatSession` persistence directly.
+reimplement the agent: chat uses `Agent`, the tool registry,
+`CompactingContext`, `GeminiModel`, and prompt-named `ChatSession` persistence
+directly.
 
 ```bash
 bun install

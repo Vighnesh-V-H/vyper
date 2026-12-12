@@ -38,10 +38,33 @@ on cancellation. A new CLI invocation starts a prompt-named chat unless
 Failed turns are retracted from active history while their events remain in the
 append-only log.
 
-The CLI sends the full restored conversation on every model call; it does not
-silently drop older messages. Very long conversations can exceed the model's
-context limit and then fail explicitly at the provider rather than losing
+If a process stops between `TurnStarted` and `TurnFinished`, reopening the
+session reconstructs the recorded model responses and tool results. Tool calls
+that never recorded a result become explicit interrupted-tool errors, then the
+partial turn is committed as aborted. The next prompt continues from that
+checkpoint instead of discarding the turn. Set
+`ChatSession.open({ recoverInterruptedTurns: false })` to retract it instead.
+
+## Context management
+
+The CLI and TUI use `CompactingContext`. When the conversation approaches the
+model window, the oldest turns are folded into a running summary while recent
+turns stay verbatim. Oversized history is summarized in sequential, bounded
+chunks so no part of it is silently truncated before the model sees it. If a
+generated summary is still too large, it is summarized again rather than
+sliced; the run fails explicitly if it cannot be compressed within the budget.
+Compaction keeps assistant/tool pairs intact and fails explicitly if even the
+summary cannot fit. This replaces the earlier choice between silently dropping
+old turns (`WindowedContext`) and eventually overflowing the provider with full
 history.
+
+- `VYPER_CONTEXT_WINDOW` overrides the model context window (default 1,048,576
+  tokens for Gemini 2.5 Flash).
+- `FullHistoryContext` and `WindowedContext` remain available as library
+  strategies.
+- A run still has a configurable `maxSteps` safety limit. The harness is not a
+  durable background-job scheduler; recovery resumes the last recorded turn
+  boundary, not a tool that was mid-execution.
 
 - `VYPER_SESSION_ID` selects a session to resume explicitly.
 - `VYPER_SESSION_DIR` overrides the storage directory (relative paths resolve

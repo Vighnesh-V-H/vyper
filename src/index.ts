@@ -13,6 +13,13 @@ export type {
 } from "./agent/events";
 export { validateModelResponse } from "./agent/model-response";
 
+export { CompactingContext } from "./context/compacting";
+export type { CompactingContextOptions } from "./context/compacting";
+export { FullHistoryContext } from "./context/full-history";
+export { ModelSummarizer } from "./context/model-summarizer";
+export type { ModelSummarizerOptions } from "./context/model-summarizer";
+export { CharTokenMeter } from "./context/token-meter";
+
 export { FileEventLog } from "./event-log/file";
 export type { FileEventLogOptions } from "./event-log/file";
 export { MemoryEventLog } from "./event-log/memory";
