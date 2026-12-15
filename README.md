@@ -1,5 +1,7 @@
 # vyper
 
+![Vyper TUI screenshot](docs/assets/tui-screenshot.svg)
+
 To install dependencies:
 
 ```bash
