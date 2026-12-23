@@ -2,11 +2,10 @@ import { createToolRegistry, builtinTools } from "../../src/tools/discovery";
 import { spawnSync } from "node:child_process";
 import {
   DEFAULT_INSTRUCTIONS,
-  DEFAULT_MODEL,
   DEFAULT_STEPS,
-  PROVIDER_API_KEY_VARIABLE,
 } from "../../src/app-defaults";
 import { clockTool } from "../../src/tools/builtin/clock";
+import { resolveProviderConfiguration } from "../../src/providers/config";
 import {
   resolveContextWindow,
   resolveSessionDirectory,
@@ -33,8 +32,7 @@ function summarize(tool: ToolDefinition): ToolSummary {
  */
 export function loadTuiConfig(): TuiConfig {
   const registry = createToolRegistry({ tools: [clockTool] });
-  const apiKey = process.env[PROVIDER_API_KEY_VARIABLE]?.trim();
-  const configuredModel = process.env.GEMINI_MODEL?.trim();
+  const provider = resolveProviderConfiguration(process.env);
 
   const cwd = process.cwd();
   const branchResult = spawnSync("git", ["branch", "--show-current"], {
@@ -49,15 +47,17 @@ export function loadTuiConfig(): TuiConfig {
       branchResult.status === 0 && branchResult.stdout.trim().length > 0
         ? branchResult.stdout.trim()
         : "detached",
-    model:
-      configuredModel === undefined || configuredModel.length === 0
-        ? DEFAULT_MODEL
-        : configuredModel,
-    apiKey: apiKey === undefined || apiKey.length === 0 ? undefined : apiKey,
+    provider: provider.provider,
+    model: provider.model,
+    apiKey: provider.apiKey,
+    apiKeyVariable: provider.apiKeyVariable,
     instructions: INSTRUCTIONS,
     maxSteps: DEFAULT_STEPS,
     toolConcurrency: 1,
-    contextWindow: resolveContextWindow(process.env.VYPER_CONTEXT_WINDOW),
+    contextWindow: resolveContextWindow(
+      process.env.VYPER_CONTEXT_WINDOW,
+      provider.provider,
+    ),
     sessionDirectory: resolveSessionDirectory(
       process.cwd(),
       process.env.VYPER_SESSION_DIR,

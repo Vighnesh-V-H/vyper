@@ -4,7 +4,7 @@ import { FileEventLog } from "../../../src/event-log/file";
 import { createPromptSessionId } from "../../../src/cli";
 import { CompactingContext } from "../../../src/context/compacting";
 import { ModelSummarizer } from "../../../src/context/model-summarizer";
-import { GeminiModel } from "../../../src/providers/gemini";
+import { createProviderModel } from "../../../src/providers/config";
 import { SessionEventCodec } from "../../../src/session/codec";
 import { ChatSession } from "../../../src/session/chat";
 import { SessionLog } from "../../../src/session/log";
@@ -35,11 +35,13 @@ export async function openChatSession(
 ): Promise<OpenChatResult> {
   const { config, firstPrompt, onEvent } = options;
   if (config.apiKey === undefined) {
-    throw new MissingApiKeyError("GOOGLE_GENERATIVE_AI_API_KEY");
+    throw new MissingApiKeyError(config.apiKeyVariable);
   }
 
-  const modelClient = new GeminiModel({
+  const modelClient = createProviderModel({
+    provider: config.provider,
     apiKey: config.apiKey,
+    apiKeyVariable: config.apiKeyVariable,
     model: config.model,
   });
   const agent = new Agent({

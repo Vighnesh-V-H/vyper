@@ -24,7 +24,10 @@ To run a single prompt and exit:
 bun run index.ts "summarize src/agent/agent.ts"
 ```
 
-Set `GOOGLE_GENERATIVE_AI_API_KEY` before running.
+Choose a provider with `VYPER_PROVIDER=gemini|anthropic|openai` (defaults to
+`gemini`) and set its key: `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY`,
+or `OPENAI_API_KEY`. `VYPER_MODEL` overrides the selected provider's default
+model; `GEMINI_MODEL` remains supported for Gemini.
 
 ## Session persistence
 
@@ -61,7 +64,7 @@ old turns (`WindowedContext`) and eventually overflowing the provider with full
 history.
 
 - `VYPER_CONTEXT_WINDOW` overrides the model context window (default 1,048,576
-  tokens for Gemini 2.5 Flash).
+  tokens for Gemini and 128,000 for Anthropic/OpenAI).
 - `FullHistoryContext` and `WindowedContext` remain available as library
   strategies.
 - A run still has a configurable `maxSteps` safety limit. The harness is not a

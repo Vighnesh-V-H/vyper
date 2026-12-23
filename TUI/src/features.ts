@@ -19,9 +19,9 @@ export const FEATURES: readonly Feature[] = [
   },
   {
     area: "providers",
-    title: "Gemini adapter",
+    title: "Gemini, Anthropic, and OpenAI adapters",
     detail:
-      "Plain fetch transport with tool declarations, usage accounting, and thought-signature replay for multi-turn tool calls.",
+      "Provider-specific plain-fetch transports with tool-call mapping, usage accounting, and Gemini thought-signature replay. Select with VYPER_PROVIDER."
   },
   {
     area: "tools",
