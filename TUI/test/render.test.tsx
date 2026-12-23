@@ -15,8 +15,10 @@ function testConfig(): TuiConfig {
   return {
     cwd: process.cwd(),
     branch: "test-branch",
+    provider: "gemini",
     model: "test-model",
     apiKey: undefined,
+    apiKeyVariable: "GOOGLE_GENERATIVE_AI_API_KEY",
     instructions: "test instructions",
     maxSteps: 4,
     toolConcurrency: 1,
@@ -43,6 +45,7 @@ describe("App", () => {
         running
         approvalPending
         hasApiKey
+        apiKeyVariable="OPENAI_API_KEY"
         commandSuggestions={[]}
         selectedCommand={0}
         onDraftChange={() => {}}

@@ -169,6 +169,7 @@ export interface ComposerProps {
   readonly running: boolean;
   readonly approvalPending: boolean;
   readonly hasApiKey: boolean;
+  readonly apiKeyVariable: string;
   readonly commandSuggestions: readonly TuiCommand[];
   readonly selectedCommand: number;
   readonly onDraftChange: (value: string) => void;
@@ -182,7 +183,7 @@ export function Composer(props: ComposerProps) {
       ? "Vyper is working · esc aborts"
       : props.hasApiKey
         ? "Ask Vyper to read, find, run, or explain…"
-        : "Set GOOGLE_GENERATIVE_AI_API_KEY in .env to chat";
+        : `Set ${props.apiKeyVariable} in .env to chat`;
 
   const submit = (next: string): void => {
     if (props.running && !props.approvalPending) return;

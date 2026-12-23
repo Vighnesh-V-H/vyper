@@ -2,7 +2,8 @@
 
 A compact OpenTUI + React front end for the existing harness. It does not
 reimplement the agent: chat uses `Agent`, the tool registry,
-`CompactingContext`, `GeminiModel`, and prompt-named `ChatSession` persistence
+`CompactingContext`, the configured provider adapter, and prompt-named
+`ChatSession` persistence
 directly.
 
 ```bash
@@ -10,8 +11,10 @@ bun install
 bun run tui
 ```
 
-Set `GOOGLE_GENERATIVE_AI_API_KEY` in `.env` to chat. Without a key the TUI
-still opens so you can inspect tools and the harness inventory.
+Select a provider with `VYPER_PROVIDER=gemini|anthropic|openai` (defaults to
+Gemini) and configure `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY`, or
+`OPENAI_API_KEY`. `VYPER_MODEL` overrides the provider's default model. Without
+a key the TUI still opens so you can inspect tools and the harness inventory.
 
 ## Views
 

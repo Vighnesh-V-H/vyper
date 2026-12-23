@@ -109,7 +109,7 @@ export function useChat(
           dispatch({
             type: "failed",
             message:
-              "GOOGLE_GENERATIVE_AI_API_KEY is not set. Add it to .env and restart.",
+              `${config.apiKeyVariable} is not set. Add it to .env and restart.`,
           });
           return;
         }

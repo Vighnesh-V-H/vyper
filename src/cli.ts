@@ -10,11 +10,14 @@ import { ModelSummarizer } from "./context/model-summarizer";
 import {
   ConfigurationError,
   ERROR_MESSAGES,
-  MissingApiKeyError,
   errorMessage,
 } from "./errors";
 import { FileEventLog } from "./event-log/file";
-import { GeminiModel } from "./providers/gemini";
+import {
+  createProviderModel,
+  defaultContextWindow,
+  resolveProviderConfiguration,
+} from "./providers/config";
 import { SessionEventCodec } from "./session/codec";
 import { SessionLog } from "./session/log";
 import { clockTool } from "./tools/builtin/clock";
@@ -27,9 +30,7 @@ import type { ToolApprovalProvider } from "./types/tools";
 import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_INSTRUCTIONS,
-  DEFAULT_MODEL,
   DEFAULT_STEPS,
-  PROVIDER_API_KEY_VARIABLE,
 } from "./app-defaults";
 
 const DEFAULT_SESSION_DIRECTORY = resolve(
@@ -71,16 +72,15 @@ const consoleApprovalProvider: ToolApprovalProvider = {
 };
 
 export async function main(): Promise<void> {
-  const apiKey = process.env[PROVIDER_API_KEY_VARIABLE]?.trim();
-  if (apiKey === undefined || apiKey.length === 0) {
-    throw new MissingApiKeyError(PROVIDER_API_KEY_VARIABLE);
-  }
-
+  const provider = resolveProviderConfiguration(process.env);
   const prompt = process.argv.slice(2).join(" ").trim();
-  const model = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
+  const model = provider.model;
   const instructions = DEFAULT_INSTRUCTIONS;
-  const contextWindow = resolveContextWindow(process.env.VYPER_CONTEXT_WINDOW);
-  const modelClient = new GeminiModel({ apiKey, model });
+  const contextWindow = resolveContextWindow(
+    process.env.VYPER_CONTEXT_WINDOW,
+    provider.provider,
+  );
+  const modelClient = createProviderModel(provider);
 
   const agent = new Agent({
     model: modelClient,
@@ -118,6 +118,7 @@ export async function main(): Promise<void> {
       instructions,
       cwd: process.cwd(),
       appConfig: {
+        provider: provider.provider,
         contextStrategy: "compacting-summary",
         contextWindow,
         maxSteps: DEFAULT_STEPS,
@@ -162,9 +163,12 @@ export function createPromptSessionId(
 }
 
 /** Read the deployment's model context window, defaulting to Gemini Flash's. */
-export function resolveContextWindow(override: string | undefined): number {
+export function resolveContextWindow(
+  override: string | undefined,
+  provider: "gemini" | "anthropic" | "openai" = "gemini",
+): number {
   const configured = override?.trim();
-  if (!configured) return DEFAULT_CONTEXT_WINDOW;
+  if (!configured) return defaultContextWindow(provider);
   const value = Number(configured);
   if (!Number.isInteger(value) || value <= 0) {
     throw new ConfigurationError(

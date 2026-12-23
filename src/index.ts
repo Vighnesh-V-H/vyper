@@ -6,6 +6,18 @@ export * from "./errors";
 export * from "./types";
 
 export { Agent } from "./agent/agent";
+export { AnthropicModel } from "./providers/anthropic";
+export type { AnthropicModelOptions } from "./providers/anthropic";
+export { GeminiModel } from "./providers/gemini";
+export type { GeminiModelOptions } from "./providers/gemini";
+export { OpenAIModel } from "./providers/openai";
+export type { OpenAIModelOptions } from "./providers/openai";
+export {
+  createProviderModel,
+  defaultContextWindow,
+  resolveProviderConfiguration,
+} from "./providers/config";
+export type { ProviderConfiguration, ProviderName } from "./providers/config";
 export { AgentEventChannels } from "./agent/events";
 export type {
   AgentEventChannelOptions,

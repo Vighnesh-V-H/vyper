@@ -62,6 +62,7 @@ export function ToolsScreen(props: ToolsScreenProps) {
 
       <box flexDirection="column" width="100%" gap={0}>
         <SectionHeading title="runtime" />
+        <StatRow label="provider" value={props.config.provider} />
         <StatRow label="model" value={props.config.model} />
         <StatRow label="provider key" value={
           props.config.apiKey === undefined ? "not configured" : "configured"

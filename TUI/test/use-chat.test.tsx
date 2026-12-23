@@ -25,8 +25,10 @@ function testConfig(): TuiConfig {
   return {
     cwd: process.cwd(),
     branch: "test-branch",
+    provider: "gemini",
     model: "test-model",
     apiKey: "test-key",
+    apiKeyVariable: "GOOGLE_GENERATIVE_AI_API_KEY",
     instructions: "test instructions",
     maxSteps: 4,
     toolConcurrency: 1,
